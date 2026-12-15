@@ -1,0 +1,176 @@
+// Sift: a fast file browser for the Mac. Vertical tabs, split view, Quick Look, instant filter, whole-Mac search.
+// Sources/: Files (listing, sorting, self-test), Search (query syntax), Jobs (copy/move/zip/undo engine), State (tabs, panes, browser), Commands (every command, palette, sift:// links), Prefs (settings, shortcuts), App (window), Home (sidebar, tree, Home page, shelf), Tools (Get Info, batch rename, archives, servers), Settings, FileTable/FileGrid/Views (file views), DevHook (self-test driver).
+// Build with ./build.sh.
+import SwiftUI
+import QuickLook
+import Quartz
+import UniformTypeIdentifiers
+
+@main enum Main {
+    static func main() {
+        if CommandLine.arguments.contains("--selftest") { selftest() } else { SiftApp.main() }
+    }
+}
+
+// MARK: - Files (no UI; everything here is safe to run off the main thread)
+
+struct Item: Identifiable, Hashable, Sendable {
+    let url: URL
+    let name: String
+    let isDir: Bool
+    let size: Int64   // -1 for folders, so they sort together
+    let modified: Date
+    let kind: String  // the extension: sorting by Kind groups by it; the readable name is looked up only for rows on screen
+    var id: URL { url }
+}
+
+struct Problem: LocalizedError { let errorDescription: String? }
+
+// No .localizedTypeDescriptionKey here: asking for it took 2.2 s of a 2.6 s listing of 100,000 files (measured).
+private let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]
+/// key: name, modified, size or kind. key2: the column sorted by before this one, which now breaks ties ("" for none).
+struct Sort: Equatable, Sendable {
+    var key = "name", up = true, key2 = "", up2 = true
+    /// "size-,name+", as each folder remembers it.
+    var text: String { key + (up ? "+" : "-") + (key2.isEmpty ? "" : "," + key2 + (up2 ? "+" : "-")) }
+    init(key: String = "name", up: Bool = true, key2: String = "", up2: Bool = true) { (self.key, self.up, self.key2, self.up2) = (key, up, key2, up2) }
+    init(text: String) {
+        let parts = text.split(separator: ",").map { (String($0.dropLast()), $0.hasSuffix("+")) }
+        self.init(key: parts.first?.0 ?? "name", up: parts.first?.1 ?? true, key2: parts.count > 1 ? parts[1].0 : "", up2: parts.count > 1 ? parts[1].1 : true)
+    }
+}
+
+func item(_ url: URL) -> Item {
+    let v = try? url.resourceValues(forKeys: Set(keys))
+    let dir = v?.isDirectory == true && v?.isPackage != true   // apps and other packages act as files, like in Finder
+    return Item(url: url, name: url.lastPathComponent, isDir: dir, size: dir ? -1 : Int64(v?.fileSize ?? 0),
+                modified: v?.contentModificationDate ?? .distantPast, kind: dir ? "" : url.pathExtension.lowercased())
+}
+
+func list(_ dir: URL, hidden: Bool) throws -> [Item] {
+    try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: hidden ? [] : .skipsHiddenFiles).map(item)
+}
+
+/// Filters (see Query), sorts, and puts folders first. Ties go to the second sort column, then to the name.
+func arrange(_ items: [Item], filter: String, sort: Sort) -> [Item] {
+    func order(_ key: String) -> ((Item, Item) -> Int)? {
+        switch key {
+        case "name": { $0.name.localizedStandardCompare($1.name).rawValue }
+        case "modified": { $0.modified < $1.modified ? -1 : $0.modified > $1.modified ? 1 : 0 }
+        case "size": { $0.size < $1.size ? -1 : $0.size > $1.size ? 1 : 0 }
+        case "kind": { $0.kind < $1.kind ? -1 : $0.kind > $1.kind ? 1 : 0 }
+        default: nil
+        }
+    }
+    let first = order(sort.key) ?? { _, _ in 0 }, second = order(sort.key2), name = order("name")!
+    let (up, up2) = (sort.up ? 1 : -1, sort.up2 ? 1 : -1)
+    let sorted = Query(filter).filter(items).sorted { a, b in
+        let c = first(a, b) * up
+        if c != 0 { return c < 0 }
+        if let second { let d = second(a, b) * up2; if d != 0 { return d < 0 } }
+        return name(a, b) * up < 0
+    }
+    return sorted.filter(\.isDir) + sorted.filter { !$0.isDir }
+}
+
+/// A free name in `dir`: "a.txt", then "a 2.txt", "a 3.txt"…
+func freeURL(_ name: String, in dir: URL, avoiding: Set<String> = []) -> URL {
+    let ext = (name as NSString).pathExtension, base = (name as NSString).deletingPathExtension
+    var url = dir.appendingPathComponent(name), n = 2
+    while FileManager.default.fileExists(atPath: url.path) || avoiding.contains(url.lastPathComponent) {
+        url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"); n += 1
+    }
+    return url
+}
+
+/// Tab in the path box: completes the last part of a typed path as far as the matching folders agree.
+func completePath(_ typed: String) -> String {
+    let full = (typed as NSString).expandingTildeInPath
+    if full.hasSuffix("/") { return typed }
+    let parent = (full as NSString).deletingLastPathComponent, stem = (full as NSString).lastPathComponent.lowercased()
+    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: parent)) ?? []).filter { name in
+        var isDir: ObjCBool = false
+        return name.lowercased().hasPrefix(stem) && FileManager.default.fileExists(atPath: parent + "/" + name, isDirectory: &isDir) && isDir.boolValue
+    }
+    guard let first = folders.first else { return typed }
+    let common = folders.dropFirst().reduce(first) { $0.commonPrefix(with: $1, options: .caseInsensitive) }
+    return (parent as NSString).appendingPathComponent(common) + (folders.count == 1 ? "/" : "")
+}
+
+func selftest() {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("sift-selftest-\(getpid())"), z = dir.appendingPathComponent("z")
+    try! fm.createDirectory(at: z, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    for n in ["a9.txt", "B.txt", "a10.txt", ".hidden"] { fm.createFile(atPath: dir.appendingPathComponent(n).path, contents: Data("hi".utf8)) }
+    let all = try! list(dir, hidden: false)
+    precondition(arrange(all, filter: "", sort: Sort()).map(\.name) == ["z", "a9.txt", "a10.txt", "B.txt"], "folders first, then natural name order")
+    precondition(arrange(all, filter: "", sort: Sort(up: false)).map(\.name) == ["z", "B.txt", "a10.txt", "a9.txt"], "reverse keeps folders first")
+    precondition(arrange(all, filter: "", sort: Sort(key: "kind")).map(\.name) == ["z", "a9.txt", "a10.txt", "B.txt"], "ties fall back to the name")
+    precondition(arrange(all, filter: "b", sort: Sort()).map(\.name) == ["B.txt"], "filter ignores case")
+    precondition(try! list(dir, hidden: true).count == 5, "hidden files listed on request")
+    precondition(freeURL("B.txt", in: dir).lastPathComponent == "B 2.txt" && freeURL("z", in: dir).lastPathComponent == "z 2")
+    // Jobs: planning never overwrites, and running a job hands back the steps that undo it. (Trash steps aren't run here: they'd litter the real Trash.)
+    let b = dir.appendingPathComponent("B.txt"), quiet = Control(), silent: @Sendable (Double, String) -> Void = { _, _ in }
+    func run(_ steps: [Step]) -> [Step] { let r = perform(steps, control: quiet, report: silent); precondition(r.error == nil, "\(r.error!)"); return r.undo }
+    precondition(try! plan([b], to: z, move: false, clash: .skip) == [.copy(b, z.appendingPathComponent("B.txt"))], "a free name needs no decision")
+    precondition(run(try! plan([b], to: z, move: false, clash: .skip)) == [.trash(z.appendingPathComponent("B.txt"))], "a copy is undone by trashing the copy")
+    precondition(clashes([b], in: z) == [b] && clashes([b], in: dir).isEmpty, "the same name elsewhere clashes; pasting where it lives doesn't")
+    precondition(try! plan([b], to: z, move: false, clash: .skip).isEmpty)
+    precondition(try! plan([b], to: z, move: false, clash: .keepBoth) == [.copy(b, z.appendingPathComponent("B 2.txt"))])
+    precondition(try! plan([b], to: z, move: false, clash: .replace) == [.trash(z.appendingPathComponent("B.txt")), .copy(b, z.appendingPathComponent("B.txt"))],
+                 "replacing sends the old one to the Trash first")
+    precondition(try! plan([b, b], to: dir, move: false, clash: .skip) == [.copy(b, dir.appendingPathComponent("B 2.txt")), .copy(b, dir.appendingPathComponent("B 3.txt"))],
+                 "two copies in one batch get two names")
+    precondition(try! plan([b], to: dir, move: true, clash: .replace).isEmpty, "moving to the same folder does nothing")
+    precondition((try? plan([z], to: z, move: false, clash: .keepBoth)) == nil, "a folder can't go inside itself")
+    let moved = run(try! plan([b], to: z, move: true, clash: .keepBoth))
+    precondition(!fm.fileExists(atPath: b.path) && moved == [.move(z.appendingPathComponent("B 2.txt"), b)], "move never overwrites")
+    _ = run(moved)
+    precondition(fm.fileExists(atPath: b.path) && !fm.fileExists(atPath: z.appendingPathComponent("B 2.txt").path), "undoing the move puts it back")
+    precondition(run([.copy(z, dir.appendingPathComponent("z copy"))]).count == 1 && fm.fileExists(atPath: dir.appendingPathComponent("z copy/B.txt").path), "folders copy whole")
+    let stopped = Control(); stopped.set(cancelled: true)
+    precondition(perform([.copy(b, dir.appendingPathComponent("never.txt"))], control: stopped, report: silent).error is Halted
+                 && !fm.fileExists(atPath: dir.appendingPathComponent("never.txt").path), "a cancelled job leaves nothing behind")
+    precondition(completePath(dir.path + "/z c") == dir.path + "/z copy/" && completePath(dir.path + "/Z") == dir.path + "/z", "Tab completes folder names")
+    // Search syntax
+    func hit(_ text: String, _ name: String, size: Int64 = 5, dir: Bool = false, age: Double = 0, in folder: String = "/x") -> Bool {
+        let i = Item(url: URL(fileURLWithPath: folder + "/" + name), name: name, isDir: dir, size: dir ? -1 : size, modified: Date().addingTimeInterval(-age),
+                     kind: dir ? "" : (name as NSString).pathExtension.lowercased())
+        return !Query(text).filter([i]).isEmpty
+    }
+    precondition(hit("read", "README.md") && hit("rdm", "readme.md") && !hit("xyz", "readme.md"), "names match loosely when nothing matches exactly")
+    precondition(hit("ext:md;txt", "a.MD") && hit("*.md", "a.md") && !hit("ext:pdf", "a.md"), "ext:")
+    precondition(hit("type:image", "a.png") && hit("type:image;video", "a.mov") && !hit("type:image", "a.txt") && hit("type:folder", "a", dir: true)
+                 && hit("type:document", "a.pdf") && hit("type:archive", "a.zip") && hit("type:code", "a.swift"), "type:")
+    precondition(hit("size:>1kb", "a", size: 2000) && !hit("size:>1kb", "a", size: 1000) && hit("size:1kb..2kb", "a", size: 1500) && hit("size:empty", "a", size: 0)
+                 && !hit("size:>1", "a", dir: true), "size:")
+    precondition(hit("dm:today", "a") && hit("dm:2d", "a", age: 86400) && !hit("dm:1d", "a", age: 3 * 86400) && !hit("dm:<2000", "a") && hit("dm:>2000-01-01", "a"), "dm:")
+    precondition(hit("folder:", "a", dir: true) && !hit("folder:", "a") && hit("file: a", "a") && hit("docs\\rep", "report.txt", in: "/my docs") && !hit("docs\\rep", "report.txt"), "file: folder: and folder\\name")
+    precondition(Query("content:\"due date\" x").content == "due date" && Query("a").spotlight == "kMDItemFSName == \"*a*\"cd" && Query("size:>1").spotlight == nil, "content: and the Spotlight form")
+    let both = arrange(["a", "b"].map { Item(url: URL(fileURLWithPath: "/x/" + $0), name: $0, isDir: false, size: 7, modified: .distantPast, kind: "") }, filter: "", sort: Sort(text: "size+,name-"))
+    precondition(both.map(\.name) == ["b", "a"] && Sort(text: "size+,name-").text == "size+,name-", "the second sort column breaks ties")
+    // Tools
+    precondition(renamed(["a.txt", "b"], RenameRule(find: "A", replace: "x", prefix: "p-", suffix: "-s", number: true, start: 5)) == ["p-x-s 5.txt", "p-b-s 6"], "batch rename keeps the extension")
+    let sample = [Item(url: URL(fileURLWithPath: "/x/d"), name: "d", isDir: true, size: -1, modified: Date(), kind: ""),
+                  Item(url: URL(fileURLWithPath: "/x/a.pdf"), name: "a.pdf", isDir: false, size: 5, modified: Date().addingTimeInterval(-3 * 86400), kind: "pdf"),
+                  Item(url: URL(fileURLWithPath: "/x/b.pdf"), name: "b.pdf", isDir: false, size: 0, modified: .distantPast, kind: "pdf")]
+    precondition(grouped(sample, by: "kind").map(\.title) == ["Folders", "PDF"] && grouped(sample, by: "date").map(\.title) == ["Today", "Last 7 Days", "Older"]
+                 && grouped(sample, by: "size").map(\.title) == ["Folders", "Empty", "Under 1 MB"] && grouped(sample, by: "").count == 1, "grouping")
+    precondition(Keys.display("cmd+shift+n") == "⇧⌘N" && Keys.display("f2") == "F2" && Keys.display("ctrl+tab") == "⌃⇥" && Keys.shortcut("cmd+=") != nil && Keys.shortcut("") == nil, "shortcut text")
+    precondition(InfoView.readable(0o755) == "rwxr-xr-x (755)", "permissions read out")
+    let taken = dir.appendingPathComponent("taken.txt"), other = dir.appendingPathComponent("sub/taken.txt")
+    try! fm.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! "1".write(to: taken, atomically: true, encoding: .utf8); try! "2".write(to: other, atomically: true, encoding: .utf8)
+    precondition((try! plan([other], to: dir, move: false, clash: .keepBoth, each: ["taken.txt": .skip])).isEmpty
+                 && (try! plan([other], to: dir, move: false, clash: .skip, each: ["taken.txt": .replace])).first == .trash(taken), "a choice for one name beats the choice for all")
+    let zipped = dir.appendingPathComponent("z.zip"), unzipped = dir.appendingPathComponent("out")
+    precondition(run([.zip([taken], zipped)]) == [.trash(zipped)] && run([.unpack(zipped, unzipped)]) == [.trash(unzipped)]
+                 && (try? String(contentsOf: unzipped.appendingPathComponent("taken.txt"), encoding: .utf8)) == "1", "zip and unzip round trip")
+    if let big = CommandLine.arguments.dropFirst(2).first {   // --selftest <folder>: time a real folder
+        let t0 = Date(), items = try! list(URL(fileURLWithPath: big), hidden: true)
+        let t1 = Date(), n = arrange(items, filter: "", sort: Sort()).count
+        print("\(n) items: listed in \(Int(t1.timeIntervalSince(t0) * 1000)) ms, sorted in \(Int(Date().timeIntervalSince(t1) * 1000)) ms")
+    }
+    print("selftest ok")
+}
