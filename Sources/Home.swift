@@ -60,6 +60,9 @@ struct FileIcon: View {
     }
     return Image(systemName: "cloud")
 }
+/// `--demo` (for README pictures): the home folder is called "user", and cloud accounts and the folder tree are left out.
+let demoMode = CommandLine.arguments.contains("--demo")
+
 let iCloudDrive = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Mobile Documents/com~apple~CloudDocs")
 let trash = URL(fileURLWithPath: NSHomeDirectory() + "/.Trash")
 
@@ -86,7 +89,7 @@ struct Sidebar: View {
 
     var body: some View {
         List(selection: $browser.current) {
-            ForEach(prefs.sidebar.filter { !$0.hasPrefix("-") }, id: \.self) { section in
+            ForEach(prefs.sidebar.filter { !$0.hasPrefix("-") && !(demoMode && $0 == "Folders") }, id: \.self) { section in
                 switch section {
                 case "Tabs": tabs
                 case "Favorites": favorites
@@ -140,7 +143,7 @@ struct Sidebar: View {
     private var locations: some View {
         Section("Locations") {
             if FileManager.default.fileExists(atPath: iCloudDrive.path) { place(iCloudDrive, name: "iCloud Drive") }
-            ForEach(Sidebar.clouds(), id: \.self) { place($0, name: Sidebar.cloudName($0)) }
+            ForEach(demoMode ? [] : Sidebar.clouds(), id: \.self) { place($0, name: Sidebar.cloudName($0)) }
             row(systemSidebarArt("AirDrop"), "AirDrop", current: false) {   // AirDrop lives in Finder; Sift opens it there
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app"))
             }
@@ -160,7 +163,7 @@ struct Sidebar: View {
     }
 
     private func place(_ url: URL, name: String? = nil) -> some View {
-        row(sidebarGlyph(url), name ?? FileManager.default.displayName(atPath: url.path), current: !browser.pane.atHome && browser.pane.dir.standardizedFileURL.path == url.standardizedFileURL.path) {
+        row(sidebarGlyph(url), name ?? (demoMode && url.path == NSHomeDirectory() ? "user" : FileManager.default.displayName(atPath: url.path)), current: !browser.pane.atHome && browser.pane.dir.standardizedFileURL.path == url.standardizedFileURL.path) {
             browser.pane.go(url)
         }
         .acceptsFiles(browser) { url }

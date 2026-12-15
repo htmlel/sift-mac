@@ -5,11 +5,10 @@ import SwiftUI
 @MainActor @Observable final class Prefs {
     static let shared = Prefs()
     static let sections = ["Tabs", "Favorites", "Locations", "Folders"]
-    /// Finder's own Favorites on this Mac when Sift was set up (Finder keeps its list where other apps can't read it).
+    /// Finder's standard Favorites, for a first run (Finder keeps the user's own list where other apps can't read it).
     static let finderFavorites: [String] = {
         let home = NSHomeDirectory()
-        return ["/Applications", home + "/Desktop", home, home + "/Developer", home + "/Playdate", home + "/AndroidStudioProjects",
-                home + "/Documents", home + "/Downloads", home + "/Music/Mornye", "/"].filter { FileManager.default.fileExists(atPath: $0) }
+        return ["/Applications", home + "/Desktop", home, home + "/Documents", home + "/Downloads", "/"].filter { FileManager.default.fileExists(atPath: $0) }
     }()
     static let accents = ["system", "blue", "purple", "pink", "red", "orange", "yellow", "green", "gray"]
 
