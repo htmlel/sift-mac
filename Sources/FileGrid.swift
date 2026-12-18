@@ -6,8 +6,11 @@ import QuickLookThumbnailing
 /// Columns: the folder, then each folder picked in the column before, side by side.
 struct ColumnsView: View {
     let browser: Browser, tab: Tab, pane: Pane
+    /// The one file picked (not a folder: that opens as a column instead).
+    private var previewed: URL? { pane.picked.count == 1 ? pane.picked.first.flatMap { item($0).isDir ? nil : $0 } : nil }
 
     var body: some View {
+        GeometryReader { room in
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -18,9 +21,16 @@ struct ColumnsView: View {
                             .id(column.id)
                         Divider()
                     }
+                    if let file = previewed {   // Finder's last column: the picked file itself
+                        // It takes the room the columns leave, as in Finder (a column is 230 wide plus its line)
+                        ColumnPreview(browser: browser, tab: tab, pane: pane, url: file)
+                            .frame(width: max(300, room.size.width - CGFloat(pane.trail.count + 1) * 231)).id("preview")
+                    }
                 }
             }
             .onChange(of: pane.trail.count) { if let last = pane.trail.last { reader.scrollTo(last.id, anchor: .trailing) } }   // keep the newest column in sight
+            .onChange(of: previewed) { if previewed != nil { reader.scrollTo("preview", anchor: .trailing) } }
+        }
         }
     }
 }
@@ -290,7 +300,7 @@ final class FileCell: NSCollectionViewItem {
             name.attributedStringValue = text
         }
         picture.image = NSWorkspace.shared.icon(forFile: item.url.path)
-        request = mode == .list || mode == .columns || item.isDir ? nil : Thumbnails.load(item, side: side) { [weak self] image in
+        request = mode == .list || item.isDir ? nil : Thumbnails.load(item, side: side) { [weak self] image in
             if self?.representedObject as? URL == item.url { self?.picture.image = image }
         }
         view.setAccessibilityLabel(item.name)

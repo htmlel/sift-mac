@@ -192,6 +192,12 @@ func selftest() {
     precondition((tile?["file-data"] as? [String: Any])?["_CFURLString"] as? String == "file:///Users/Shared/", "Dock entry has the folder's address")
     precondition(InfoView.changed(0o644, shift: 0, privilege: 0, folder: false) == 0o640 && InfoView.changed(0o755, shift: 3, privilege: 6, folder: true) == 0o775, "permissions changed")
     precondition(InfoView.changed(0o755, shift: 6, privilege: 4, folder: false) == 0o555 && InfoView.changed(0o700, shift: 0, privilege: 4, folder: true) == 0o705, "x follows read")
+    let shot = dir.appendingPathComponent("shot.png"), bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                                                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    try! bitmap.representation(using: .png, properties: [:])!.write(to: shot)
+    precondition(dimensions(of: shot) == "4×2" && dimensions(of: dir.appendingPathComponent("nothing.txt")) == nil, "picture size")
+    try! rotateLeft(shot)
+    precondition(dimensions(of: shot) == "2×4", "a quarter turn swaps the sides")
     // Finder's tags: set, read back, searched for, sorted by
     let tagged = dir.appendingPathComponent("a9.txt")
     try! Tags.set(["Red", "work"], on: tagged)

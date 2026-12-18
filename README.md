@@ -18,8 +18,9 @@ written from scratch in Swift; it shares no code with Arke.
 - Split view (⌘D) with two folders side by side.
 - Views: Icons in four sizes with real thumbnails, List, Details, Columns,
   Gallery (a big preview over a strip of the folder) and Photos (pictures
-  and videos by month). ⌥⌘1–⌥⌘9 switch views, ⌘+ / ⌘− resize icons. Each
-  folder remembers its view and sort.
+  and videos by month). ⌥⌘1–⌥⌘9 switch views, ⌘+ / ⌘− resize icons. The
+  view you pick stays as you browse, as in Finder; each folder remembers
+  its sort.
 - Details columns you choose (right-click the headings): Date Modified,
   Created, Added, Last Opened, Size, Kind and Tags. Sort by any of them.
 - Go menu with Finder's places and shortcuts: Recents (⇧⌘F), Documents,

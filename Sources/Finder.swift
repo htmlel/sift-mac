@@ -164,3 +164,80 @@ extension Browser {
         pane.filter = parts[2]
     }
 }
+
+// MARK: - The preview column of Columns view
+
+/// A picture's size in pixels, "1200×800"; nil for anything that is not a picture.
+func dimensions(of url: URL) -> String? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = facts[kCGImagePropertyPixelWidth] as? Int, let h = facts[kCGImagePropertyPixelHeight] as? Int else { return nil }
+    return "\(w)×\(h)"
+}
+
+/// Turns a picture a quarter turn to the left, in place, as Finder's Rotate Left does.
+/// shortcut: no undo step (three more turns bring it back); JPEGs are saved again, so give it an undo step if that ever loses someone a photo.
+func rotateLeft(_ url: URL) throws {
+    let sips = Process()
+    sips.executableURL = URL(fileURLWithPath: "/usr/bin/sips")
+    sips.arguments = ["-r", "270", url.path]
+    (sips.standardOutput, sips.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+    try sips.run()
+    sips.waitUntilExit()
+    if sips.terminationStatus != 0 { throw Problem(errorDescription: "“\(url.lastPathComponent)” can't be rotated.") }
+}
+
+/// Finder's preview column: the picked file large, what it is, a few facts, and quick actions.
+struct ColumnPreview: View {
+    let browser: Browser, tab: Tab, pane: Pane, url: URL
+    @State private var turned = 0   // counts rotations, so the preview is made again
+
+    var body: some View {
+        let values = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey, .contentTypeKey])
+        let kind = values?.contentType, picture = kind?.conforms(to: .image) == true
+        VStack(spacing: 0) {
+            PreviewPane(url: url).id("\(url.path)|\(turned)").frame(minHeight: 120, maxHeight: .infinity).padding([.horizontal, .top], 12)   // as large as the column allows
+            VStack(alignment: .leading, spacing: 4) {
+                    Text(url.lastPathComponent).font(.title3).lineLimit(2).textSelection(.enabled)
+                    Text([values?.localizedTypeDescription, values?.fileSize.map { Int64($0).formatted(.byteCount(style: .file)) }].compactMap { $0 }.joined(separator: " - "))
+                        .foregroundStyle(.secondary)
+                    Text("Information").bold().padding(.top, 8)
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+                        fact("Created", values?.creationDate?.formatted(date: .abbreviated, time: .shortened))
+                        fact("Modified", values?.contentModificationDate?.formatted(date: .abbreviated, time: .shortened))
+                        fact("Last opened", lastOpened(url)?.formatted(date: .abbreviated, time: .shortened))
+                        fact("Dimensions", picture ? dimensions(of: url) : nil)
+                        fact("Tags", Tags.of(url).isEmpty ? nil : Tags.of(url).joined(separator: ", "))
+                    }
+            }
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            HStack {
+                if picture {
+                    action("Rotate Left", "rotate.left") {
+                        do { try rotateLeft(url); turned += 1; for p in tab.panes { p.refresh(relist: true) } } catch { browser.failure = error.localizedDescription }
+                    }
+                }
+                if picture || kind?.conforms(to: .pdf) == true {   // Preview has the Markup tools
+                    action("Markup", "pencil.tip.crop.circle") {
+                        NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Preview.app"), configuration: NSWorkspace.OpenConfiguration())
+                    }
+                }
+                action("More…", "ellipsis.circle") {   // everything the right-click menu has
+                    Actions(browser: browser, tab: tab, pane: pane, home: pane).menu(picked: [url]).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+                }
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
+        if let value { GridRow { Text(name).foregroundStyle(.secondary); Text(value).textSelection(.enabled) } }
+    }
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 4) { Image(systemName: symbol).font(.system(size: 17)); Text(title).font(.caption) }.frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+    }
+}

@@ -37,6 +37,8 @@ struct RootView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.openWindow) private var openWindow
     @State private var dragFrom: Double?   // the preview's width when a drag on its edge began
+    @State private var columns = NavigationSplitViewVisibility.automatic
+    @State private var tucked = false   // the sidebar was hidden because the window got narrow: it comes back when there is room
     private var prefs: Prefs { Prefs.shared }
 
     /// The panes, the preview, and the shelf and job strips under them.
@@ -78,12 +80,16 @@ struct RootView: View {
                     detail.safeAreaInset(edge: .bottom, spacing: 0) { PlacesDock(browser: browser) }
                 }
             } else {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $columns) {
                     Sidebar(browser: browser).navigationSplitViewColumnWidth(min: 160, ideal: 210)
                 } detail: { detail }
             }
         }
-        .frame(minWidth: 720, minHeight: 420)
+        .frame(minWidth: 300, minHeight: 228)   // as small as a Finder window goes
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in   // Finder drops its sidebar in a narrow window
+            if width < 470, columns != .detailOnly { (columns, tucked) = (.detailOnly, true) }
+            else if width > 560, tucked { (columns, tucked) = (.automatic, false) }
+        }
         .tint(prefs.tint)
         .focusedSceneValue(\.browser, browser)
         .onAppear {

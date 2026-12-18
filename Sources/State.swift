@@ -25,7 +25,6 @@ import UniformTypeIdentifiers
     var expanded = Set<URL>() { didSet { if expanded != oldValue { version += 1 } } }   // details view: folders opened in place
     private(set) var view = ViewMode.details
     private(set) var iconSize: CGFloat = 96
-    @ObservationIgnored private var autoView = true   // nobody chose a view for this folder, so a folder of pictures may open as icons
     private(set) var version = 0   // goes up each time `shown` is replaced, so the table knows to reload without comparing 100,000 rows
     var sort = Sort() { didSet { if sort != oldValue { refresh(relist: false) } } }
     var filter = "" { didSet { if filter != oldValue { refresh(relist: scope == .mac || deep != listedDeep) } } }
@@ -38,13 +37,12 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var watcher: DispatchSourceFileSystemObject?
 
-    init(_ dir: URL, hidden: Bool) { self.dir = dir; self.hidden = hidden; adopt(dir); refresh(relist: true); watch() }
-
-    /// Takes on the sort and view remembered for a folder.
-    private func adopt(_ dir: URL) {
+    /// As in Finder, the view is not the folder's: a new tab or column starts in the view chosen last, and keeps it from folder to folder.
+    init(_ dir: URL, hidden: Bool) {
+        self.dir = dir; self.hidden = hidden
         sort = FolderPrefs.sort(for: dir)
-        let saved = FolderPrefs.view(for: dir)
-        (view, iconSize, autoView) = (saved?.0 ?? .details, saved?.1 ?? 96, saved == nil)
+        if let saved = FolderPrefs.view { (view, iconSize) = saved }
+        refresh(relist: true); watch()
     }
     /// Columns view: one folder picked in a column opens it as the next column; anything else closes the columns after it.
     private func openNext() {
@@ -63,8 +61,8 @@ import UniformTypeIdentifiers
 
     func setView(_ mode: ViewMode, size: CGFloat? = nil) {
         if mode != .columns { trail = [] }
-        (view, iconSize, autoView) = (mode, size ?? iconSize, false)
-        FolderPrefs.set(view, size: iconSize, for: dir)
+        (view, iconSize) = (mode, size ?? iconSize)
+        FolderPrefs.view = (view, iconSize)
     }
     /// Bigger (+1), smaller (-1) or the standard size (0), in the views that have icons.
     func zoom(_ step: Int) { setView(view, size: step == 0 ? 96 : min(256, max(32, iconSize + CGFloat(step) * 16))) }
@@ -86,7 +84,7 @@ import UniformTypeIdentifiers
     func goUp() { if dir.path != "/" { go(dir.deletingLastPathComponent()) } }
 
     private func show(_ url: URL) {
-        dir = url; selection = []; trail = []; expanded = []; scope = .folder; filter = ""; adopt(url)
+        dir = url; selection = []; trail = []; expanded = []; scope = .folder; filter = ""; sort = FolderPrefs.sort(for: url)   // the sort is the folder's, the view stays
         if owner == nil { Prefs.shared.noteVisit(url) }
         refresh(relist: true); watch()
     }
@@ -106,11 +104,6 @@ import UniformTypeIdentifiers
                 try Task.checkCancellation()
                 (self.all, self.shown, error, stale, loading, listedDeep) = (all, shown, nil, false, false, cached == nil ? deep : listedDeep)
                 version += 1
-                if autoView && cached == nil && !searching {   // as in Arke: a folder that is mostly pictures and videos opens as icons
-                    let files = shown.filter { !$0.isDir }
-                    if files.count >= 4 && files.filter({ isMedia($0.kind) }).count * 2 > files.count { view = .icons }
-                    autoView = false
-                }
                 // Never keep a selected file the user can no longer see: Trash would take it too.
                 if !selection.isEmpty { selection.formIntersection(shown.map(\.url)) }
             } catch is CancellationError {
@@ -175,7 +168,7 @@ struct Session: Codable, Equatable {
     var tabs: [TabState], current: Int, hidden: Bool
 }
 
-/// Each folder remembers its sort and its view; a folder never set takes them from the nearest folder above that was.
+/// Each folder remembers its sort; a folder never set takes it from the nearest folder above that was. The view is one setting for everywhere.
 enum FolderPrefs {
     // Test runs neither read nor change the user's settings, unless they ask to (--persist, for testing the saving itself).
     static let persistent = !CommandLine.arguments.contains("--script") || CommandLine.arguments.contains("--persist")
@@ -196,12 +189,15 @@ enum FolderPrefs {
 
     static func sort(for dir: URL) -> Sort { nearest("folderSort", for: dir).map { Sort(text: $0) } ?? Sort() }
     static func set(_ sort: Sort, for dir: URL) { store("folderSort", sort.text, for: dir) }
-    /// The view and icon size, or nil for a folder (and all folders above it) the user never chose a view for.
-    static func view(for dir: URL) -> (ViewMode, CGFloat)? {
-        guard let parts = nearest("folderView", for: dir)?.split(separator: ":"), parts.count == 2, let mode = ViewMode(rawValue: String(parts[0])), let size = Double(parts[1]) else { return nil }
-        return (mode, size)
+    /// The view and icon size chosen last, or nil before any was chosen.
+    static var view: (ViewMode, CGFloat)? {
+        get {
+            guard persistent, let parts = UserDefaults.standard.string(forKey: "view")?.split(separator: ":"), parts.count == 2,
+                  let mode = ViewMode(rawValue: String(parts[0])), let size = Double(parts[1]) else { return nil }
+            return (mode, size)
+        }
+        set { if persistent, let (mode, size) = newValue { UserDefaults.standard.set("\(mode.rawValue):\(Int(size))", forKey: "view") } }
     }
-    static func set(_ view: ViewMode, size: CGFloat, for dir: URL) { store("folderView", "\(view.rawValue):\(Int(size))", for: dir) }
 }
 
 @MainActor @Observable final class Browser {

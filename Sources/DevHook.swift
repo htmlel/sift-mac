@@ -83,6 +83,9 @@ import UniformTypeIdentifiers
         case "answer": browser.answer(arg == "replace" ? .replace : arg == "skip" ? .skip : .keepBoth)   // the "name is taken" question
         case "wait": break
         case "frame": if let window, let screen = window.screen { print("frame:", Int(window.frame.minX), Int(screen.frame.height - window.frame.maxY), Int(window.frame.width), Int(window.frame.height)) }   // from the top left
+        case "size":   // size=<width>x<height>: resize the window (it stops at the smallest size allowed)
+            let n = arg.split(separator: "x").compactMap { Double($0) }
+            if let window, n.count == 2 { window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - n[1], width: n[0], height: n[1]), display: true) }
         case "popup":   // popup=<seconds>: the real right-click menu of the file list, for the picked files
             if let list = find(KeyTable.self, in: window?.contentView) ?? find(KeyGrid.self, in: window?.contentView), let window,
                let click = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: window.frame.width / 2, y: window.frame.height - 140), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
