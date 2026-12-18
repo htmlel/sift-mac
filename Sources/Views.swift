@@ -118,8 +118,8 @@ func pictureShape(_ url: URL) -> CGFloat {
         let ids = picked.isEmpty
             ? ["newFolder", "paste", "moveHere", "-", "info", "terminal", "reveal", "copyPath", "favorite", "dock", "-", "refresh"]
             // Finder's order (open, trash, info…quick look, copy, share), then what only Sift has
-            : ["open", "openWith", "showPackage", "showOriginal", "openTab", "-", "trash", "-", "info", "rename", "batchRename", "compress", "extract", "browseArchive", "duplicate", "alias",
-               "quicklook", "print", "-", "cut", "copy", "copyPath", "share", "-", "tagRow", "tags", "-", "newFolderWith", "favorite", "dock", "shelf", "terminal", "reveal", "-", "delete"]
+            : ["open", "openWith", "showPackage", "showOriginal", "openTab", "-", "trash", "delete", "-", "info", "rename", "batchRename", "compress", "extract", "browseArchive", "duplicate", "alias",
+               "quicklook", "print", "-", "cut", "copy", "copyPath", "share", "-", "tagRow", "tags", "-", "newFolderWith", "favorite", "dock", "shelf", "terminal", "reveal"]
         let one = picked.count == 1 ? picked.first : nil, folders = picked.allSatisfy { item($0).isDir }
         /// Whether the command means anything for what was clicked.
         func wanted(_ id: String) -> Bool {
