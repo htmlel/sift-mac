@@ -40,6 +40,10 @@ enum Need { case nothing, selection, one, archive }
         Cmd(id: id, menu: "View", title: title, key: key, gap: gap, scriptable: true) { run($0.pane) }
     }
 
+    private static func place(_ id: String, _ title: String, _ key: String, gap: Bool = false, _ path: String) -> Cmd {
+        Cmd(id: id, menu: "Go", title: title, key: key, gap: gap, scriptable: true) { $0.pane.go(URL(fileURLWithPath: path)) }
+    }
+
     static let all: [Cmd] = [
         Cmd(id: "newTab", menu: "File", title: "New Tab", key: "cmd+t", scriptable: true) { $0.newTab($0.pane.dir); $0.pane.atHome = Prefs.shared.homeOnNewTab },
         Cmd(id: "newWindow", menu: "File", title: "New Window", key: "cmd+n", scriptable: true) { openExtraWindow($0.pane.dir) },
@@ -48,20 +52,29 @@ enum Need { case nothing, selection, one, archive }
         Cmd(id: "reopenTab", menu: "File", title: "Reopen Closed Tab", key: "cmd+shift+t", scriptable: true) { $0.reopenTab() },
         Cmd(id: "closeTab", menu: "File", title: "Close Tab", key: "cmd+w", gap: true, scriptable: true) { $0.closeTab($0.tab) },
         Cmd(id: "open", menu: "File", title: "Open", key: "cmd+down", needs: .selection) { $0.open($0.pane.picked) },
+        Cmd(id: "showPackage", menu: "File", title: "Show Package Contents", key: "", needs: .one) { $0.showPackage($0.pane.picked.first!) },
+        Cmd(id: "showOriginal", menu: "File", title: "Show Original", key: "", needs: .one) { $0.showOriginal($0.pane.picked.first!) },
+        Cmd(id: "print", menu: "File", title: "Print", key: "cmd+p", needs: .selection) { $0.printFiles($0.pane.picked) },
         Cmd(id: "openTab", menu: "File", title: "Open in New Tab", key: "", needs: .selection) { b in for u in b.pane.picked { b.newTab(item(u).isDir ? u : u.deletingLastPathComponent()) } },
         Cmd(id: "quicklook", menu: "File", title: "Quick Look", key: "cmd+y", needs: .selection) { $0.quickLook($0.pane.picked) },
-        Cmd(id: "info", menu: "File", title: "Get Info", key: "cmd+i") { $0.sheet = .info($0.target.sorted { $0.path < $1.path }) },
+        Cmd(id: "info", menu: "File", title: "Get Info", key: "cmd+i") { InfoWindows.show($0.target.sorted { $0.path < $1.path }, browser: $0) },
+        Cmd(id: "terminal", menu: "File", title: "Open in Terminal", key: "") { b in b.openTerminal(at: b.pane.picked.count == 1 && item(b.pane.picked.first!).isDir ? b.pane.picked.first! : b.pane.here) },
         Cmd(id: "reveal", menu: "File", title: "Show in Finder", key: "", gap: true) { NSWorkspace.shared.activateFileViewerSelecting(Array($0.target)) },
         Cmd(id: "rename", menu: "File", title: "Rename…", key: "f2", needs: .one) { $0.startRename($0.pane.picked) },
         Cmd(id: "batchRename", menu: "File", title: "Rename Items…", key: "cmd+shift+r", needs: .selection) { $0.sheet = .rename($0.pane.shown.map(\.url).filter($0.pane.picked.contains)) },
         Cmd(id: "duplicate", menu: "File", title: "Duplicate", key: "cmd+shift+d", needs: .selection) { $0.duplicate($0.pane.picked) },
+        Cmd(id: "alias", menu: "File", title: "Make Alias", key: "ctrl+cmd+a", needs: .selection) { $0.makeAlias($0.pane.picked) },
         Cmd(id: "compress", menu: "File", title: "Compress", key: "", needs: .selection) { $0.compress($0.pane.picked) },
         Cmd(id: "extract", menu: "File", title: "Extract Here", key: "", needs: .archive) { $0.extract($0.pane.picked.first!) },
         Cmd(id: "browseArchive", menu: "File", title: "Browse Archive…", key: "", needs: .archive, gap: true) { $0.sheet = .archive($0.pane.picked.first!) },
         Cmd(id: "favorite", menu: "File", title: "Add to Favorites", key: "cmd+ctrl+t") { b in for u in b.target where item(u).isDir && !Prefs.shared.favorites.contains(u.path) { Prefs.shared.toggleFavorite(u) } },
+        Cmd(id: "dock", menu: "File", title: "Add to Dock", key: "ctrl+shift+cmd+t") { b in for u in b.target where item(u).isDir { if let problem = addToDock(u) { b.failure = problem } } },
+        Cmd(id: "tags", menu: "File", title: "Tags…", key: "", needs: .selection) { $0.askTags($0.pane.picked) },
         Cmd(id: "shelf", menu: "File", title: "Add to Shelf", key: "", needs: .selection, gap: true) { $0.addToShelf(Array($0.pane.picked)) },
         Cmd(id: "trash", menu: "File", title: "Move to Trash", key: "cmd+delete", needs: .selection) { $0.trash($0.pane.picked) },
         Cmd(id: "delete", menu: "File", title: "Delete Immediately…", key: "cmd+opt+delete", needs: .selection, gap: true) { if !$0.typing { $0.confirmDelete = $0.pane.picked } },
+        Cmd(id: "emptyTrash", menu: "File", title: "Empty Trash…", key: "cmd+shift+delete") { $0.emptyTrash() },
+        Cmd(id: "eject", menu: "File", title: "Eject", key: "cmd+e", gap: true) { $0.eject() },
         Cmd(id: "connect", menu: "File", title: "Connect to Server…", key: "cmd+shift+k") { $0.sheet = .connect },
 
         // Own Undo, Copy and Paste. SwiftUI's file copy (.copyable, .onCopyCommand) duplicates each file into ~/Library/Caches and
@@ -75,6 +88,7 @@ enum Need { case nothing, selection, one, archive }
         Cmd(id: "moveHere", menu: "Edit", title: "Move Items Here", key: "cmd+opt+v") { $0.paste(into: $0.pane.here, move: true) },
         Cmd(id: "copyPath", menu: "Edit", title: "Copy Path", key: "cmd+opt+c", gap: true) { copyPaths($0.target) },
         Cmd(id: "find", menu: "Edit", title: "Find", key: "cmd+f", scriptable: true) { $0.find += 1 },
+        Cmd(id: "saveSearch", menu: "Edit", title: "Save Search as Smart Folder…", key: "cmd+opt+n") { $0.saveSearch() },
         Cmd(id: "palette", menu: "Edit", title: "Command Palette…", key: "cmd+k", scriptable: true) { $0.sheet = .palette },
 
         // ⌥⌘ and a digit, where Arke has Ctrl+Shift: on a Mac ⇧⌘3, 4 and 5 are the system's screenshot keys.
@@ -85,6 +99,7 @@ enum Need { case nothing, selection, one, archive }
         view("list", "as List", "cmd+opt+5") { $0.setView(.list) },
         view("details", "as Details", "cmd+opt+6") { $0.setView(.details) },
         view("columns", "as Columns", "cmd+opt+7") { $0.setView(.columns) },
+        view("gallery", "as Gallery", "cmd+opt+8") { $0.setView(.gallery) },
         view("photos", "as Photos", "cmd+opt+9", gap: true) { $0.setView(.photos) },
         view("bigger", "Bigger Icons", "cmd+=") { $0.zoom(1) },
         view("smaller", "Smaller Icons", "cmd+-") { $0.zoom(-1) },
@@ -98,12 +113,27 @@ enum Need { case nothing, selection, one, archive }
         Cmd(id: "preview", menu: "View", title: "Preview Pane", key: "cmd+shift+p", scriptable: true, on: { $0.showPreview }) { $0.showPreview.toggle() },
         Cmd(id: "shelfToggle", menu: "View", title: "Shelf", key: "cmd+shift+s", scriptable: true, on: { $0.showShelf }) { $0.showShelf.toggle() },
         Cmd(id: "hidden", menu: "View", title: "Show Hidden Files", key: "cmd+shift+.", scriptable: true, on: { $0.hidden }) { $0.hidden.toggle() },
+        Cmd(id: "useGroups", menu: "View", title: "Use Groups", key: "ctrl+cmd+0", scriptable: true, on: { !$0.pane.group.isEmpty }) { $0.pane.group = $0.pane.group.isEmpty ? "kind" : "" },
+        Cmd(id: "pathBar", menu: "View", title: "Show Path Bar", key: "cmd+opt+p", scriptable: true, on: { _ in Prefs.shared.showPath }) { _ in Prefs.shared.showPath.toggle() },
+        Cmd(id: "statusBar", menu: "View", title: "Show Status Bar", key: "cmd+/", scriptable: true, on: { _ in Prefs.shared.showStatus }) { _ in Prefs.shared.showStatus.toggle() },
+        Cmd(id: "toolbar", menu: "View", title: "Show or Hide Toolbar", key: "cmd+opt+t", scriptable: true) { _ in NSApp.keyWindow?.toggleToolbarShown(nil) },
         Cmd(id: "refresh", menu: "View", title: "Refresh", key: "cmd+r", scriptable: true) { $0.pane.refresh(relist: true) },
 
         Cmd(id: "back", menu: "Go", title: "Back", key: "cmd+[", scriptable: true) { $0.pane.goBack() },
         Cmd(id: "forward", menu: "Go", title: "Forward", key: "cmd+]", scriptable: true) { $0.pane.goForward() },
         Cmd(id: "up", menu: "Go", title: "Enclosing Folder", key: "cmd+up", scriptable: true) { $0.pane.goUp() },
         Cmd(id: "home", menu: "Go", title: "Home", key: "cmd+shift+h", scriptable: true) { $0.pane.atHome = true },
+        Cmd(id: "goRecents", menu: "Go", title: "Recents", key: "cmd+shift+f", scriptable: true) { $0.showRecents() },
+        place("goDocuments", "Documents", "cmd+shift+o", NSHomeDirectory() + "/Documents"),
+        place("goDesktop", "Desktop", "", NSHomeDirectory() + "/Desktop"),
+        place("goDownloads", "Downloads", "cmd+opt+l", NSHomeDirectory() + "/Downloads"),
+        place("goHomeFolder", "Home Folder", "", NSHomeDirectory()),
+        place("goComputer", "Computer", "cmd+shift+c", "/Volumes"),
+        Cmd(id: "goAirDrop", menu: "Go", title: "AirDrop", key: "", scriptable: true) { _ in NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")) },
+        place("goICloud", "iCloud Drive", "cmd+shift+i", iCloudDrive.path),
+        place("goApplications", "Applications", "cmd+shift+a", "/Applications"),
+        place("goUtilities", "Utilities", "cmd+shift+u", "/Applications/Utilities"),
+        place("goTrash", "Trash", "", gap: true, trash.path),
         Cmd(id: "goto", menu: "Go", title: "Go to Folder…", key: "cmd+l", gap: true, scriptable: true) { $0.editPath += 1 },
         Cmd(id: "nextTab", menu: "Go", title: "Next Tab", key: "ctrl+tab", scriptable: true) { $0.selectTab(step: 1) },
         Cmd(id: "prevTab", menu: "Go", title: "Previous Tab", key: "ctrl+shift+tab", scriptable: true) { $0.selectTab(step: -1) },
@@ -140,6 +170,9 @@ struct SiftCommands: Commands {
         CommandGroup(before: .sidebar) { items("View") }
         CommandMenu("Go") {
             items("Go")
+            Menu("Recent Folders") {
+                ForEach(Prefs.shared.recents, id: \.self) { path in Button(FileManager.default.displayName(atPath: path)) { browser.pane.go(URL(fileURLWithPath: path)) } }
+            }
             Menu("Workspaces") {
                 ForEach(Prefs.shared.workspaces.keys.sorted(), id: \.self) { name in Button(name) { browser.loadWorkspace(name) } }
                 if !Prefs.shared.workspaces.isEmpty {

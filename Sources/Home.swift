@@ -66,6 +66,27 @@ let demoMode = CommandLine.arguments.contains("--demo")
 let iCloudDrive = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Mobile Documents/com~apple~CloudDocs")
 let trash = URL(fileURLWithPath: NSHomeDirectory() + "/.Trash")
 
+/// How macOS's Dock keeps a folder on its right-hand side.
+func dockTile(_ url: URL) -> [String: Any] {
+    ["tile-type": "directory-tile", "tile-data": ["file-data": ["_CFURLString": url.absoluteString, "_CFURLStringType": 15], "file-type": 2]]
+}
+/// Adds the folder to macOS's Dock, as Finder's Add to Dock does; says what went wrong, if anything.
+/// The Dock only reads its list when it starts, so it is restarted.
+func addToDock(_ url: URL) -> String? {
+    let dock = "com.apple.dock" as CFString, key = "persistent-others" as CFString
+    let old = CFPreferencesCopyAppValue(key, dock)
+    // A list that can't be read must not be replaced by a one-folder list
+    guard let tiles = old == nil ? [] : old as? [[String: Any]] else { return "Couldn't read the Dock's list of folders." }
+    let there = tiles.contains { (($0["tile-data"] as? [String: Any])?["file-data"] as? [String: Any])?["_CFURLString"] as? String == url.absoluteString }
+    if there { return nil }
+    CFPreferencesSetAppValue(key, (tiles + [dockTile(url)]) as CFArray, dock)
+    guard CFPreferencesAppSynchronize(dock) else { return "Couldn't save the Dock's list of folders." }
+    let restart = Process()
+    restart.executableURL = URL(fileURLWithPath: "/usr/bin/killall"); restart.arguments = ["Dock"]
+    do { try restart.run() } catch { return error.localizedDescription }
+    return nil
+}
+
 struct Sidebar: View {
     @Bindable var browser: Browser
     @State private var drives = Sidebar.mounted()
@@ -94,6 +115,8 @@ struct Sidebar: View {
                 case "Tabs": tabs
                 case "Favorites": favorites
                 case "Locations": locations
+                case "Tags": tagList
+                case "Smart Folders": if !prefs.searches.isEmpty { smartFolders }
                 case "Folders":
                     Section("Folders") {
                         TreeRow(browser: browser, url: FileManager.default.homeDirectoryForCurrentUser)
@@ -131,11 +154,50 @@ struct Sidebar: View {
     private var favorites: some View {
         Section {
             ForEach(prefs.favorites, id: \.self) { path in
-                place(URL(fileURLWithPath: path)).contextMenu { Button("Remove from Sidebar") { prefs.favorites.removeAll { $0 == path } } }
+                let url = URL(fileURLWithPath: path, isDirectory: true)
+                place(url).contextMenu {   // Finder's menu for a sidebar folder
+                    Button("Open in New Tab", systemImage: "arrow.up.forward.square") { browser.newTab(url) }
+                    Button("Show in Enclosing Folder", systemImage: "arrow.up.folder") { browser.pane.go(url.deletingLastPathComponent()); browser.pane.selection = [url] }
+                    Divider()
+                    Button("Remove from Sidebar", systemImage: "xmark") { prefs.favorites.removeAll { $0 == path } }
+                    Divider()
+                    Button("Get Info", systemImage: "info.circle") { InfoWindows.show([url], browser: browser) }
+                    Button("Rename “\(url.lastPathComponent)”", systemImage: "pencil") {
+                        browser.prompt = Prompt(title: "Rename", text: url.lastPathComponent, button: "Rename") { browser.rename(url, to: $0) }
+                    }
+                    .disabled(!FileManager.default.isDeletableFile(atPath: path))   // Desktop, Documents, disks: macOS refuses
+                    Button("Add to Dock", systemImage: "dock.arrow.down.rectangle") { if let problem = addToDock(url) { browser.failure = problem } }
+                }
             }
             .onMove { prefs.favorites.move(fromOffsets: $0, toOffset: $1) }
         } header: {
             Text("Favorites").onFiles { urls in for u in urls where item(u).isDir && !prefs.favorites.contains(u.path) { prefs.favorites.append(u.path) } }
+        }
+    }
+
+    /// Finder's colour tags: a click lists every file on the Mac that has the tag.
+    private var tagList: some View {
+        Section("Tags") {
+            ForEach(Tags.colours.indices, id: \.self) { n in
+                Button { browser.showTag(Tags.colours[n].name) } label: {
+                    HStack(spacing: 7) {
+                        Circle().fill(Color(nsColor: Tags.colours[n].colour)).frame(width: 10, height: 10).frame(width: 18)
+                        Text(Tags.colours[n].name)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+    /// Saved searches (Edit > Save Search as Smart Folder…).
+    private var smartFolders: some View {
+        Section("Smart Folders") {
+            ForEach(prefs.searches, id: \.self) { saved in
+                row(Image(systemName: "gearshape"), String(saved.prefix { $0 != "\t" }), current: false) { browser.openSearch(saved) }
+                    .contextMenu { Button("Delete Smart Folder", systemImage: "trash") { prefs.searches.removeAll { $0 == saved } } }
+            }
         }
     }
 
@@ -150,6 +212,7 @@ struct Sidebar: View {
             place(trash, name: "Trash").contextMenu {
                 // Sift may not list the Trash (macOS asks for Full Disk Access); Finder always can.
                 Button("Open in Finder") { NSWorkspace.shared.open(trash) }
+                Button("Empty Trash…", systemImage: "trash") { browser.emptyTrash() }
             }
             ForEach(drives.filter { $0.path != "/" && !prefs.favorites.contains($0.path) }, id: \.self) { drive in
                 place(drive).contextMenu {

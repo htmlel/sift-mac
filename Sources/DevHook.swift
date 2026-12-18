@@ -82,6 +82,23 @@ import UniformTypeIdentifiers
             }
         case "answer": browser.answer(arg == "replace" ? .replace : arg == "skip" ? .skip : .keepBoth)   // the "name is taken" question
         case "wait": break
+        case "frame": if let window, let screen = window.screen { print("frame:", Int(window.frame.minX), Int(screen.frame.height - window.frame.maxY), Int(window.frame.width), Int(window.frame.height)) }   // from the top left
+        case "popup":   // popup=<seconds>: the real right-click menu of the file list, for the picked files
+            if let list = find(KeyTable.self, in: window?.contentView) ?? find(KeyGrid.self, in: window?.contentView), let window,
+               let click = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: window.frame.width / 2, y: window.frame.height - 140), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                window.makeFirstResponder(list)
+                let menu = Actions(browser: browser, tab: browser.tab, pane: browser.pane, home: browser.pane).menu(picked: browser.pane.picked)
+                let close = Timer(timeInterval: Double(arg) ?? 4, repeats: false) { _ in MainActor.assumeIsolated { menu.cancelTracking() } }
+                RunLoop.main.add(close, forMode: .common)
+                print("services accepted:", list.validRequestor(forSendType: .fileURL, returnType: nil) != nil)
+                NSMenu.popUpContextMenu(menu, with: click, for: list)
+            }
+        case "tag": browser.toggleTag(arg, on: browser.pane.picked)   // tag=Red: Finder's colour dot, clicked
+        case "rightclick":   // the right-click menu for the picked files, with submenus
+            for i in Actions(browser: browser, tab: browser.tab, pane: browser.pane, home: browser.pane).menu(picked: browser.pane.picked).items {
+                print("menu:", i.isSeparatorItem ? "--" : i.view != nil ? "(colour dots)" : i.title, i.image == nil ? "" : "[icon]", i.submenu.map { "> " + $0.items.map { $0.isSeparatorItem ? "--" : $0.title }.joined(separator: " | ") } ?? "")
+            }
         case "view": browser.pane.setView(ViewMode(rawValue: arg) ?? .details)
         case "size": browser.pane.setView(browser.pane.view, size: Double(arg) ?? 96)
         case "pause": browser.jobs.first?.togglePause()

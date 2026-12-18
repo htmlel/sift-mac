@@ -61,6 +61,8 @@ struct FileGrid: NSViewRepresentable {
             switch mode {
             case .columns:   // one name per line; the width follows the column (sizeForItemAt)
                 (layout.scrollDirection, layout.minimumLineSpacing, layout.minimumInteritemSpacing) = (.vertical, 0, 0)
+            case .gallery:   // one row of small pictures under the big preview; it scrolls sideways
+                (layout.scrollDirection, layout.itemSize, layout.minimumLineSpacing, layout.minimumInteritemSpacing) = (.horizontal, NSSize(width: iconSize + 28, height: iconSize + 28 + 16 * scale), 6, 6)
             case .list:   // names run down a column and on into the next; the view scrolls sideways
                 (layout.scrollDirection, layout.itemSize, layout.minimumLineSpacing, layout.minimumInteritemSpacing) = (.horizontal, NSSize(width: 240 * scale, height: (22 * scale).rounded()), 10, 0)
             default:
@@ -239,8 +241,13 @@ struct FileGrid: NSViewRepresentable {
 }
 
 /// NSCollectionView that hands keys, double-clicks, right-clicks, pinches and focus to the coordinator.
-final class KeyGrid: NSCollectionView {
+final class KeyGrid: NSCollectionView, NSServicesMenuRequestor {
     weak var owner: FileGrid.Coordinator?
+    private var picked: Set<URL> { owner?.actions.pane.picked ?? [] }
+    override func validRequestor(forSendType send: NSPasteboard.PasteboardType?, returnType back: NSPasteboard.PasteboardType?) -> Any? {
+        servicesTake(send, back, picked) ? self : super.validRequestor(forSendType: send, returnType: back)
+    }
+    func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool { servicesWrite(picked, to: board) }
     override func keyDown(with event: NSEvent) { if owner?.key(event, in: self) != true { super.keyDown(with: event) } }
     override func mouseDown(with event: NSEvent) { super.mouseDown(with: event); if event.clickCount == 2 { owner?.open(in: self) } }
     override func menu(for event: NSEvent) -> NSMenu? { owner?.menu(in: self, at: convert(event.locationInWindow, from: nil)) }
@@ -274,8 +281,14 @@ final class FileCell: NSCollectionViewItem {
     func show(_ item: Item, mode: ViewMode, side: CGFloat, dimmed: Bool) {
         if let request { QLThumbnailGenerator.shared.cancel(request) }   // this cell showed another file a moment ago
         (self.mode, representedObject, name.stringValue, view.toolTip, view.alphaValue) = (mode, item.url, item.name, item.name, dimmed ? 0.45 : 1)
-        (name.isHidden, name.alignment, arrow.isHidden) = (mode == .photos, mode == .icons ? .center : .left, !(mode == .columns && item.isDir))
-        name.font = .systemFont(ofSize: (mode == .icons ? 12 : 13) * Prefs.shared.scale)
+        (name.isHidden, name.alignment, arrow.isHidden) = (mode == .photos, mode == .icons || mode == .gallery ? .center : .left, !(mode == .columns && item.isDir))
+        name.font = .systemFont(ofSize: (mode == .icons || mode == .gallery ? 12 : 13) * Prefs.shared.scale)
+        let dots = mode == .photos ? NSAttributedString() : Tags.dots(Tags.of(item.url))   // Finder's tag colours, after the name
+        if dots.length > 0 {
+            let text = NSMutableAttributedString(string: item.name)
+            text.append(dots)
+            name.attributedStringValue = text
+        }
         picture.image = NSWorkspace.shared.icon(forFile: item.url.path)
         request = mode == .list || mode == .columns || item.isDir ? nil : Thumbnails.load(item, side: side) { [weak self] image in
             if self?.representedObject as? URL == item.url { self?.picture.image = image }

@@ -6,49 +6,250 @@ import NetFS
 /// Folder sizes that were asked for (View > Calculate Folder Sizes), kept until the app quits.
 @MainActor enum FolderSizes { static var known: [URL: Int64] = [:] }
 
-/// Get Info: what the Mac knows about the picked files. Read-only.
-struct InfoView: View {
-    let browser: Browser, urls: [URL]
-    @State private var size: Int64?
+/// Get Info windows: one per file, as in Finder. A file that already has one gets it brought forward.
+@MainActor enum InfoWindows {
+    private static var open: [URL: NSWindow] = [:]
+    private static var corner = NSPoint.zero
 
-    var body: some View {
-        let first = urls[0], facts = (try? FileManager.default.attributesOfItem(atPath: first.path)) ?? [:]
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                FileIcon(url: first, size: 56)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(urls.count == 1 ? first.lastPathComponent : "\(urls.count) items").font(.title3).lineLimit(2)
-                    if urls.count == 1 { Text((try? first.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription ?? "").foregroundStyle(.secondary) }
-                }
-            }
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                fact("Size", size.map { "\($0.formatted(.byteCount(style: .file))) (\($0.formatted()) bytes)" } ?? "Adding up…")
-                fact("Where", first.deletingLastPathComponent().path)
-                if urls.count == 1 {
-                    if let made = facts[.creationDate] as? Date { fact("Created", made.formatted(date: .long, time: .shortened)) }
-                    if let changed = facts[.modificationDate] as? Date { fact("Modified", changed.formatted(date: .long, time: .shortened)) }
-                    if let mode = facts[.posixPermissions] as? Int { fact("Permissions", InfoView.readable(mode)) }
-                    if let owner = facts[.ownerAccountName] as? String { fact("Owner", owner + ((facts[.groupOwnerAccountName] as? String).map { " (\($0))" } ?? "")) }
-                }
-            }
-            HStack {
-                Button("Copy Path") { copyPaths(Set(urls)) }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(urls) }
-                Spacer()
-                Button("Done") { browser.sheet = nil }.keyboardShortcut(.defaultAction)
+    static func show(_ urls: [URL], browser: Browser) {
+        for url in urls.prefix(10) {   // shortcut: at most 10 windows per go, a stop against Select All + Get Info; raise it if that is ever too few
+            if let w = open[url] { w.makeKeyAndOrderFront(nil); continue }
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            w.title = FileManager.default.displayName(atPath: url.path) + " Info"
+            w.representedURL = url
+            w.isReleasedWhenClosed = false
+            w.contentViewController = NSHostingController(rootView: InfoView(browser: browser, url: url) { [weak w] in w?.close() }.tint(Prefs.shared.tint))
+            if open.isEmpty { w.center() }
+            corner = w.cascadeTopLeft(from: open.isEmpty ? .zero : corner)
+            w.makeKeyAndOrderFront(nil)
+            open[url] = w
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { open[url] = nil }
             }
         }
-        .padding(20).frame(width: 460)
-        .task { let all = urls; size = await Task.detached { all.reduce(0) { $0 + treeSize($1) } }.value }
+    }
+}
+
+/// Get Info, laid out like Finder's: sections that fold. Read-only, except that the name can be changed.
+struct InfoView: View {
+    let browser: Browser, url: URL, close: () -> Void
+    private let facts: [FileAttributeKey: Any], values: URLResourceValues?
+    @State private var size: Int64?
+    @State private var name: String
+    @State private var picture: NSImage?
+    @State private var tags: String
+    @State private var locked: Bool
+    @State private var comment: String
+    @State private var mode: Int
+    @State private var opener: URL?   // Open with: the app chosen for files of this kind
+    @State private var shown: Set<String> = ["General", "More Info", "Name & Extension", "Open with", "Preview", "Sharing & Permissions"]
+
+    init(browser: Browser, url: URL, close: @escaping () -> Void) {
+        (self.browser, self.url, self.close) = (browser, url, close)
+        facts = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
+        values = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey, .isVolumeKey, .volumeLocalizedFormatDescriptionKey, .volumeTotalCapacityKey,
+                                                   .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        _tags = State(initialValue: Tags.of(url).joined(separator: ", "))
+        _locked = State(initialValue: (try? url.resourceValues(forKeys: [.isUserImmutableKey]))?.isUserImmutable == true)
+        _comment = State(initialValue: MDItemCreateWithURL(nil, url as CFURL).flatMap { MDItemCopyAttribute($0, kMDItemFinderComment) as? String } ?? "")
+        _mode = State(initialValue: facts[.posixPermissions] as? Int ?? 0)
+        _opener = State(initialValue: NSWorkspace.shared.urlForApplication(toOpen: url))
+        _name = State(initialValue: values?.isVolume == true ? FileManager.default.displayName(atPath: url.path) : url.lastPathComponent)
     }
 
-    private func fact(_ name: String, _ value: String) -> some View {
-        GridRow { Text(name).foregroundStyle(.secondary); Text(value).textSelection(.enabled).lineLimit(3) }
+    private var isVolume: Bool { values?.isVolume == true }
+    private func date(_ key: FileAttributeKey) -> String? { (facts[key] as? Date)?.formatted(date: .long, time: .shortened) }
+    private func bytes(_ n: Int64) -> String { n.formatted(.byteCount(style: .file)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                FileIcon(url: url, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(FileManager.default.displayName(atPath: url.path)).font(.system(size: 13, weight: .bold)).lineLimit(2)
+                    if let modified = date(.modificationDate) { Text("Modified: \(modified)").foregroundStyle(.secondary) }
+                }
+            }
+            .padding(12)
+            TextField("Add Tags…", text: $tags).textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.bottom, 10)
+                .onSubmit { browser.setTags([Tags.parse(tags)], on: [url]) }
+                .help("Tags, separated by commas. Return saves them.")
+            section("General") { general }
+            section("More Info") { more }
+            section("Name & Extension") {
+                TextField("", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(!FileManager.default.isDeletableFile(atPath: url.path))   // disks, Desktop, Documents: macOS refuses
+                    // shortcut: the window closes after a rename, because it is tied to the old address; keep it open if that gets annoying
+                    .onSubmit { if name != url.lastPathComponent { browser.rename(url, to: name); close() } }
+            }
+            if !isVolume && !item(url).isDir { section("Open with") { openWith } }
+            section("Comments") {
+                TextField("", text: $comment, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...4)
+                    .onSubmit {   // Finder keeps the comments; it is asked to save them
+                        if let problem = tellFinder("set comment of (POSIX file \(scriptText(url.path)) as alias) to \(scriptText(comment))") { browser.failure = problem }
+                    }
+                    .help("Return saves the comment.")
+            }
+            section("Preview") {
+                Image(nsImage: picture ?? NSWorkspace.shared.icon(forFile: url.path)).resizable().aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity).frame(height: 128)
+                HStack {   // Finder: paste a picture onto the icon. Here: pick one.
+                    Button("Choose Icon…") {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [.image]
+                        if panel.runModal() == .OK, let image = panel.url.flatMap(NSImage.init(contentsOf:)) { setIcon(image) }
+                    }
+                    Button("Reset Icon") { setIcon(nil) }
+                }
+                .controlSize(.small).disabled(isVolume)
+            }
+            section("Sharing & Permissions") { sharing }
+        }
+        .font(.system(size: 12))
+        .frame(width: 290)
+        .fixedSize(horizontal: false, vertical: true)
+        .task {
+            _ = Thumbnails.load(item(url), side: 256) { picture = $0 }
+            if !isVolume { let u = url; size = await Task.detached { treeSize(u) }.value }   // a whole disk is read from its capacity, not added up
+        }
     }
+
+    @ViewBuilder private var general: some View {
+        Grid(alignment: .leading, horizontalSpacing: 5, verticalSpacing: 3) {
+            fact("Kind", values?.localizedTypeDescription ?? "--")
+            if !isVolume {
+                fact("Size", size.map { "\($0.formatted()) bytes (\(bytes($0)))" } ?? "Adding up…")
+                fact("Where", url.deletingLastPathComponent().path)
+            }
+            if let made = date(.creationDate) { fact("Created", made) }
+            if let changed = date(.modificationDate) { fact("Modified", changed) }
+            if !isVolume {
+                GridRow {
+                    Color.clear.frame(width: 1, height: 1)
+                    Toggle("Locked", isOn: Binding(get: { locked }, set: { on in
+                        var file = url, change = URLResourceValues()
+                        change.isUserImmutable = on
+                        do { try file.setResourceValues(change); locked = on } catch { browser.failure = error.localizedDescription }
+                    }))
+                }
+            }
+            if isVolume, let total = values?.volumeTotalCapacity.map(Int64.init), let free = values?.volumeAvailableCapacityForImportantUsage {
+                fact("Format", values?.volumeLocalizedFormatDescription ?? "--")
+                fact("Capacity", bytes(total))
+                fact("Available", bytes(free) + ((values?.volumeAvailableCapacity).map { " (\(bytes(max(0, free - Int64($0)))) purgeable)" } ?? ""))
+                fact("Used", "\((total - free).formatted()) bytes (\(bytes(total - free)))")
+            }
+        }
+    }
+
+    /// What Spotlight knows beyond the basics; "--" when it knows nothing, as in Finder.
+    @ViewBuilder private var more: some View {
+        let width: Int? = spotlight(kMDItemPixelWidth), height: Int? = spotlight(kMDItemPixelHeight)
+        let length: Double? = spotlight(kMDItemDurationSeconds), opened: Date? = spotlight(kMDItemLastUsedDate), from: [String]? = spotlight(kMDItemWhereFroms)
+        if width == nil && length == nil && opened == nil && from?.first == nil { Text("--").foregroundStyle(.secondary) }
+        Grid(alignment: .leading, horizontalSpacing: 5, verticalSpacing: 3) {
+            if let width, let height { fact("Dimensions", "\(width) × \(height)") }
+            if let length { fact("Duration", Duration.seconds(length).formatted(.time(pattern: .hourMinuteSecond))) }
+            if let opened { fact("Last opened", opened.formatted(date: .long, time: .shortened)) }
+            if let source = from?.first { fact("Where from", source) }
+        }
+    }
+
+    /// Finder's "Open with": the app for this kind of file, and Change All to make it the one for every file of the kind.
+    @ViewBuilder private var openWith: some View {
+        let apps = ([opener].compactMap { $0 } + NSWorkspace.shared.urlsForApplications(toOpen: url)).reduce(into: [URL]()) { out, app in
+            if !out.contains(where: { $0.lastPathComponent == app.lastPathComponent }) { out.append(app) }
+        }
+        Picker("", selection: $opener) {
+            ForEach(apps, id: \.self) { app in Text(FileManager.default.displayName(atPath: app.path)).tag(Optional(app)) }
+        }
+        .labelsHidden()
+        Text("Use this application to open all documents like this one.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Button("Change All…") {
+            guard let opener, let kind = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType else { return }
+            NSWorkspace.shared.setDefaultApplication(at: opener, toOpen: kind) { error in
+                if let error { Task { @MainActor in browser.failure = error.localizedDescription } }
+            }
+        }
+        .controlSize(.small).disabled(opener == nil || opener == NSWorkspace.shared.urlForApplication(toOpen: url))
+    }
+
+    private func setIcon(_ image: NSImage?) {
+        if !NSWorkspace.shared.setIcon(image, forFile: url.path) { browser.failure = "The icon of “\(url.lastPathComponent)” can't be changed." }
+        picture = nil
+        for p in browser.tab.panes { p.refresh(relist: true) }
+    }
+
+    @ViewBuilder private var sharing: some View {
+        let fm = FileManager.default, mine = (facts[.ownerAccountID] as? NSNumber)?.uint32Value == getuid()
+        Text(fm.isWritableFile(atPath: url.path) ? "You can read and write" : fm.isReadableFile(atPath: url.path) ? "You can only read" : "You have no access")
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            GridRow { Text("Name"); Text("Privilege") }.foregroundStyle(.secondary)
+            Divider()
+            who("person.circle", facts[.ownerAccountName] as? String ?? "owner", 6, mine)
+            who("person.2.fill", facts[.groupOwnerAccountName] as? String ?? "group", 3, mine)
+            who("person.3.fill", "everyone", 0, mine)
+        }
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
+        Text(InfoView.readable(mode)).foregroundStyle(.secondary).textSelection(.enabled)
+    }
+
+    private func spotlight<T>(_ key: CFString) -> T? {
+        MDItemCreateWithURL(nil, url as CFURL).flatMap { MDItemCopyAttribute($0, key) as? T }
+    }
+    /// One line of the permissions table. The file's owner can change it, as in Finder.
+    private func who(_ symbol: String, _ name: String, _ shift: Int, _ mine: Bool) -> some View {
+        GridRow {
+            Label(name, systemImage: symbol).lineLimit(1).fixedSize()
+            Picker("", selection: Binding(get: { (mode >> shift) & 6 }, set: { privilege in
+                let new = InfoView.changed(mode, shift: shift, privilege: privilege, folder: item(url).isDir || isVolume)
+                do { try FileManager.default.setAttributes([.posixPermissions: new], ofItemAtPath: url.path); mode = new } catch { browser.failure = error.localizedDescription }
+            })) {
+                Text("Read & Write").tag(6); Text("Read only").tag(4); Text("Write only (Drop Box)").tag(2); Text("No Access").tag(0)
+            }
+            .labelsHidden().controlSize(.small).disabled(!mine)
+        }
+    }
+    private func fact(_ name: String, _ value: String) -> some View {
+        GridRow {
+            Text(name + ":").gridColumnAlignment(.trailing)
+            Text(value).textSelection(.enabled).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    /// A divider, a title that folds the section, and the section when it is unfolded.
+    private func section<V: View>(_ title: String, @ViewBuilder _ content: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Button { shown.formSymmetricDifference([title]) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: shown.contains(title) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).frame(width: 10)
+                    Text(title + ":").fontWeight(.semibold)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.horizontal, 12)
+            if shown.contains(title) { VStack(alignment: .leading, spacing: 6) { content() }.padding(.leading, 28).padding(.trailing, 12) }
+        }
+        .padding(.bottom, 8)
+    }
+
     /// 0o755 → "rwxr-xr-x (755)"
     static func readable(_ mode: Int) -> String {
         let letters = (0..<9).map { bit in mode & (1 << (8 - bit)) != 0 ? ["r", "w", "x"][bit % 3] : "-" }.joined()
         return "\(letters) (\(String(mode & 0o777, radix: 8)))"
+    }
+    /// The file's mode after the owner (shift 6), the group (3) or everyone (0) gets a privilege: 6 read & write, 4 read only, 2 write only, 0 none.
+    /// A folder can only be looked into with "x", so it gets that along with read; a file keeps "x" if it had it and can still be read.
+    static func changed(_ mode: Int, shift: Int, privilege: Int, folder: Bool) -> Int {
+        let run = privilege & 4 != 0 && (folder || (mode >> shift) & 1 == 1) ? 1 : 0
+        return mode & ~(7 << shift) | (privilege | run) << shift
+    }
+    /// One person's three permission bits, in Finder's words.
+    static func privilege(_ bits: Int) -> String {
+        switch bits & 0o6 { case 6: "Read & Write"; case 4: "Read only"; case 2: "Write only (Drop Box)"; default: "No Access" }
     }
 }
 

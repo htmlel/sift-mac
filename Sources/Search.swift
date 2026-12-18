@@ -15,6 +15,8 @@ struct Query: Sendable, Equatable {
     var date: ClosedRange<Date>?
     var only: Bool?                   // folder: → true, file: → false
     var content: String?              // content:"text inside the file"
+    var tags = Set<String>()          // tag:red;work — Finder tags, lowercased; the file must have every one
+    var recent = false                // recent: — opened in the last 30 days (Finder's Recents)
 
     var isEmpty: Bool { self == Query() }
 
@@ -29,6 +31,8 @@ struct Query: Sendable, Equatable {
             else if let v = value("size:") { size = Query.sizes(v.lowercased()) ?? size }
             else if let v = value("dm:") { date = Query.dates(v.lowercased(), now: now) ?? date }
             else if let v = value("content:") { if !v.isEmpty { content = v } }
+            else if let v = value("tag:") { tags.formUnion(v.lowercased().split(separator: ";").map(String.init)) }
+            else if lower == "recent:" { recent = true }
             else if let v = value("folder:") { only = true; if !v.isEmpty { words.append(v.lowercased()) } }
             else if let v = value("file:") { only = false; if !v.isEmpty { words.append(v.lowercased()) } }
             else if let slash = lower.firstIndex(of: "\\") {
@@ -116,6 +120,8 @@ struct Query: Sendable, Equatable {
         if let size, i.isDir || !size.contains(i.size) { return false }
         if let date, !date.contains(i.modified) { return false }
         if let parent, !i.url.deletingLastPathComponent().lastPathComponent.lowercased().contains(parent) { return false }
+        if !tags.isEmpty, !tags.isSubset(of: Set(Tags.of(i.url).map { $0.lowercased() })) { return false }
+        if recent, (lastOpened(i.url) ?? .distantPast) < Date().addingTimeInterval(-30 * 86400) { return false }
         if !types.isEmpty {
             if i.isDir { return types.contains("folder") }
             if known[i.kind] == nil { known[i.kind] = Query.kinds(of: i.kind) }
@@ -152,6 +158,8 @@ struct Query: Sendable, Equatable {
         var parts = words.map { "kMDItemFSName == \"*\(quoted($0))*\"cd" }
         if !exts.isEmpty { parts.append("(" + exts.sorted().map { "kMDItemFSName == \"*.\(quoted($0))\"c" }.joined(separator: " || ") + ")") }
         if let content { parts.append("kMDItemTextContent == \"*\(quoted(content))*\"cd") }
+        parts += tags.sorted().map { "kMDItemUserTags == \"\(quoted($0))\"c" }
+        if recent { parts.append("kMDItemLastUsedDate >= $time.today(-30) && kMDItemContentTypeTree != \"public.folder\" && kMDItemContentTypeTree != \"com.apple.application\"") }
         return parts.isEmpty ? nil : parts.joined(separator: " && ")
     }
 }

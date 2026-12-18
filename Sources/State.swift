@@ -218,8 +218,8 @@ enum FolderPrefs {
     var confirmDelete: Set<URL>?
     var failure: String?
     enum Sheet: Identifiable {
-        case info([URL]), rename([URL]), archive(URL), palette, connect, clash
-        var id: String { switch self { case .info: "info"; case .rename: "rename"; case .archive: "archive"; case .palette: "palette"; case .connect: "connect"; case .clash: "clash" } }
+        case rename([URL]), archive(URL), palette, connect, clash
+        var id: String { switch self { case .rename: "rename"; case .archive: "archive"; case .palette: "palette"; case .connect: "connect"; case .clash: "clash" } }
     }
     var sheet: Sheet?
     var shelf: [URL] = []      // files being carried from one folder to another
@@ -310,7 +310,7 @@ enum FolderPrefs {
     // MARK: Opening and looking
 
     func open(_ urls: Set<URL>) {
-        for u in urls {
+        for u in urls.map({ (try? URL(resolvingAliasFileAt: $0)) ?? $0 }) {   // an alias opens what it points at
             if !item(u).isDir { NSWorkspace.shared.open(u) } else if urls.count == 1 { pane.go(u) } else { newTab(u) }
         }
     }
@@ -395,6 +395,17 @@ enum FolderPrefs {
         do { start("Duplicate", try urls.sorted { $0.path < $1.path }.flatMap { try plan([$0], to: $0.deletingLastPathComponent(), move: false, clash: .keepBoth) }) }
         catch { failure = error.localizedDescription }
     }
+    /// Finder's Make Alias: "name alias" next to each file. Undo puts the aliases in the Trash.
+    func makeAlias(_ urls: Set<URL>) {
+        var made: [Step] = []
+        for u in urls.sorted(by: { $0.path < $1.path }) {
+            let alias = freeURL(u.lastPathComponent + " alias", in: u.deletingLastPathComponent())
+            do { try URL.writeBookmarkData(try u.bookmarkData(options: .suitableForBookmarkFile), to: alias); made.append(.trash(alias)) }
+            catch { failure = error.localizedDescription }
+        }
+        if !made.isEmpty { undoStack.append(("Make Alias", made)); redoStack = [] }
+        for p in tab.panes { p.refresh(relist: true) }
+    }
     func trash(_ urls: Set<URL>) {
         guard !typing else { return }
         start("Move to Trash", urls.map { .trash($0) })
@@ -434,6 +445,10 @@ enum FolderPrefs {
             await before?.value
             let result = await Task.detached { perform(steps, control: control) { fraction, file in Task { @MainActor in (job.fraction, job.detail) = (fraction, file) } } }.value
             jobs.removeAll { $0 === job }
+            for case .move(let to, let from) in result.undo {   // each move that happened, as its undo
+                let favorites = followed(Prefs.shared.favorites, from: from.path, to: to.path)
+                if favorites != Prefs.shared.favorites { Prefs.shared.favorites = favorites }
+            }
             if !result.undo.isEmpty {
                 switch record {
                 case .fresh: undoStack.append((name, result.undo)); redoStack = []

@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor @Observable final class Prefs {
     static let shared = Prefs()
-    static let sections = ["Tabs", "Favorites", "Locations", "Folders"]
+    static let sections = ["Tabs", "Favorites", "Locations", "Tags", "Smart Folders", "Folders"]
     /// Finder's standard Favorites, for a first run (Finder keeps the user's own list where other apps can't read it).
     static let finderFavorites: [String] = {
         let home = NSHomeDirectory()
@@ -28,6 +28,8 @@ import SwiftUI
     var previewWidth = read("previewWidth", 320.0) { didSet { write("previewWidth", previewWidth) } }
     var keys = read("shortcuts", [String: String]()) { didSet { write("shortcuts", keys) } }                         // command id → the user's own shortcut ("" for none)
     var favorites = read("favorites", Prefs.finderFavorites) { didSet { write("favorites", favorites) } }
+    var searches = read("searches", [String]()) { didSet { write("searches", searches) } }                           // Smart Folders: name, scope, search, folder (tab-separated)
+    var columns = read("columns", ["modified", "size", "kind"]) { didSet { write("columns", columns) } }             // the details list's columns besides Name
     var recents = read("recentFolders", [String]()) { didSet { write("recentFolders", recents) } }
     var servers = read("servers", [String]()) { didSet { write("servers", servers) } }
     var workspaces = read("workspaces", [String: Data]()) { didSet { write("workspaces", workspaces) } }             // name → saved tabs
@@ -61,6 +63,11 @@ import SwiftUI
     func toggleFavorite(_ dir: URL) {
         if favorites.contains(dir.path) { favorites.removeAll { $0 == dir.path } } else { favorites.append(dir.path) }
     }
+}
+
+/// Favorites are kept by path: when a folder is renamed or moved, the ones at or under it follow.
+func followed(_ paths: [String], from: String, to: String) -> [String] {
+    paths.map { $0 == from ? to : $0.hasPrefix(from + "/") ? to + $0.dropFirst(from.count) : $0 }
 }
 
 // MARK: - Shortcuts as text: "cmd+shift+n", "f2", "ctrl+tab"

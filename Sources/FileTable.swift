@@ -16,13 +16,17 @@ struct FileTable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = KeyTable(), me = context.coordinator
-        for (id, title, width) in [("name", "Name", 280.0), ("modified", "Date Modified", 130), ("size", "Size", 70), ("kind", "Kind", 120)] {
+        // Finder's columns; right-click the headings to choose which show
+        for (id, title, width) in [("name", "Name", 280.0), ("modified", "Date Modified", 130), ("created", "Date Created", 130), ("added", "Date Added", 130),
+                                   ("opened", "Date Last Opened", 130), ("size", "Size", 70), ("kind", "Kind", 120), ("tags", "Tags", 110)] {
             let column = NSTableColumn(identifier: .init(id))
             (column.title, column.width, column.minWidth) = (title, width, id == "name" ? 140 : 50)
             column.resizingMask = id == "name" ? [.autoresizingMask, .userResizingMask] : .userResizingMask   // only Name stretches with the window
             column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
+            column.isHidden = id != "name" && !Prefs.shared.columns.contains(id)
             table.addTableColumn(column)
         }
+        table.headerView?.menu = me.headerMenu(table)
         table.sortDescriptors = [NSSortDescriptor(key: pane.sort.key, ascending: pane.sort.up)]
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -97,6 +101,23 @@ struct FileTable: NSViewRepresentable {
             (items, depths) = (rows, levels)
         }
 
+        /// Right-click the column headings: tick the columns to show.
+        func headerMenu(_ table: NSTableView) -> NSMenu {
+            let menu = NSMenu()
+            for column in table.tableColumns where column.identifier.rawValue != "name" {
+                let entry = ActionItem(column.title) { [weak self, weak table] in
+                    guard let self, let table else { return }
+                    column.isHidden.toggle()
+                    Prefs.shared.columns = table.tableColumns.filter { !$0.isHidden }.map(\.identifier.rawValue)
+                    table.headerView?.menu = self.headerMenu(table)
+                    table.sizeToFit()
+                }
+                entry.state = column.isHidden ? .off : .on
+                menu.addItem(entry)
+            }
+            return menu
+        }
+
         func numberOfRows(in tableView: NSTableView) -> Int { items.count }
         func tableView(_ table: NSTableView, isGroupRow row: Int) -> Bool { items[row].isHeader }
         func tableView(_ table: NSTableView, shouldSelectRow row: Int) -> Bool { !items[row].isHeader }
@@ -116,9 +137,12 @@ struct FileTable: NSViewRepresentable {
             case "name":
                 cell.imageView?.image = NSWorkspace.shared.icon(forFile: i.url.path)
                 cell.textField?.stringValue = i.name
-                if searching {   // search results come from everywhere, so say where
+                let dots = Tags.dots(Tags.of(i.url))   // Finder's tag colours, after the name
+                if searching || dots.length > 0 {
                     let text = NSMutableAttributedString(string: i.name)
-                    text.append(NSAttributedString(string: "   " + i.url.deletingLastPathComponent().path, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+                    text.append(dots)
+                    // search results come from everywhere, so say where
+                    if searching { text.append(NSAttributedString(string: "   " + i.url.deletingLastPathComponent().path, attributes: [.foregroundColor: NSColor.secondaryLabelColor])) }
                     cell.textField?.attributedStringValue = text
                 }
                 if let arrow = cell.subviews.compactMap({ $0 as? NSButton }).first {   // the triangle that opens a folder in place
@@ -127,6 +151,11 @@ struct FileTable: NSViewRepresentable {
                 cell.constraints.first { $0.identifier == "indent" }?.constant = 2 + CGFloat(depths.isEmpty ? 0 : depths[row]) * 16
             case "modified": cell.textField?.stringValue = i.modified.formatted(date: .numeric, time: .shortened)
             case "size": cell.textField?.stringValue = i.isDir ? FolderSizes.known[i.url]?.formatted(.byteCount(style: .file)) ?? "--" : i.size.formatted(.byteCount(style: .file))
+            case "created", "added":
+                let key: URLResourceKey = id.rawValue == "created" ? .creationDateKey : .addedToDirectoryDateKey
+                cell.textField?.stringValue = ((try? i.url.resourceValues(forKeys: [key]))?.allValues[key] as? Date)?.formatted(date: .numeric, time: .shortened) ?? "--"
+            case "opened": cell.textField?.stringValue = lastOpened(i.url)?.formatted(date: .numeric, time: .shortened) ?? "--"
+            case "tags": cell.textField?.stringValue = Tags.of(i.url).joined(separator: ", ")
             default: cell.textField?.stringValue = (try? i.url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription ?? ""
             }
             return cell
@@ -233,8 +262,13 @@ struct FileTable: NSViewRepresentable {
 }
 
 /// NSTableView that hands keys, right-clicks and focus to the coordinator.
-final class KeyTable: NSTableView {
+final class KeyTable: NSTableView, NSServicesMenuRequestor {
     weak var owner: FileTable.Coordinator?
+    private var picked: Set<URL> { owner?.actions.pane.picked ?? [] }
+    override func validRequestor(forSendType send: NSPasteboard.PasteboardType?, returnType back: NSPasteboard.PasteboardType?) -> Any? {
+        servicesTake(send, back, picked) ? self : super.validRequestor(forSendType: send, returnType: back)
+    }
+    func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool { servicesWrite(picked, to: board) }
     override func keyDown(with event: NSEvent) { if owner?.key(event, in: self) != true { super.keyDown(with: event) } }
     override func menu(for event: NSEvent) -> NSMenu? { owner?.menu(in: self, row: row(at: convert(event.locationInWindow, from: nil))) }
     override func becomeFirstResponder() -> Bool { owner?.activate(); return super.becomeFirstResponder() }

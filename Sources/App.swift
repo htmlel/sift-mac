@@ -88,11 +88,11 @@ struct RootView: View {
         .focusedSceneValue(\.browser, browser)
         .onAppear {
             prefs.applyAppearance()
+            NSApp.registerServicesMenuSendTypes([.fileURL, NSPasteboard.PasteboardType("NSFilenamesPboardType")], returnTypes: [])   // Services act on the picked files
             if browser.main { openExtraWindow = { openWindow(id: "extra", value: $0.path + "\n" + UUID().uuidString) } }
         }
         .sheet(item: $browser.sheet) { sheet in
             switch sheet {
-            case .info(let urls): InfoView(browser: browser, urls: urls)
             case .rename(let urls): BatchRenameView(browser: browser, urls: urls)
             case .archive(let url): ArchiveView(browser: browser, archive: url)
             case .palette: PaletteView(browser: browser)
@@ -200,6 +200,14 @@ struct PaneView: View {
                                   sort: pane.sort, dimmed: browser.dimmed, look: prefs.look, renaming: browser.renaming)
                     case .columns:
                         ColumnsView(browser: browser, tab: tab, pane: pane)
+                    case .gallery:   // Finder's Gallery: the picked file large, the folder as a strip under it
+                        VStack(spacing: 0) {
+                            PreviewPane(url: pane.selection.count == 1 ? pane.selection.first : pane.shown.first?.url)
+                            Divider()
+                            FileGrid(browser: browser, tab: tab, pane: pane, home: pane, version: pane.version, selection: pane.selection, mode: .gallery,
+                                     iconSize: 64, dimmed: browser.dimmed, look: prefs.look)
+                                .frame(height: 64 + 28 + 16 * prefs.scale + 30)
+                        }
                     default:
                         FileGrid(browser: browser, tab: tab, pane: pane, home: pane, version: pane.version, selection: pane.selection, mode: pane.view,
                                  iconSize: pane.iconSize, dimmed: browser.dimmed, look: prefs.look)
@@ -268,7 +276,8 @@ struct PaneView: View {
             }
             .pickerStyle(.inline)
             Picker("Sort By", selection: Binding(get: { pane.sort.key }, set: { pane.setSort(Sort(key: $0, up: pane.sort.up)) })) {
-                Text("Name").tag("name"); Text("Date Modified").tag("modified"); Text("Size").tag("size"); Text("Kind").tag("kind")
+                Text("Name").tag("name"); Text("Kind").tag("kind"); Text("Date Last Opened").tag("opened"); Text("Date Added").tag("added")
+                Text("Date Modified").tag("modified"); Text("Date Created").tag("created"); Text("Size").tag("size"); Text("Tags").tag("tags")
             }
             Toggle("Ascending", isOn: Binding(get: { pane.sort.up }, set: { pane.setSort(Sort(key: pane.sort.key, up: $0)) }))
             Picker("Group By", selection: Bindable(pane).group) { Text("None").tag(""); Text("Kind").tag("kind"); Text("Date Modified").tag("date"); Text("Size").tag("size") }

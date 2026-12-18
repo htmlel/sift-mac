@@ -6,7 +6,7 @@ import ImageIO
 // MARK: - What every file view shares
 
 enum ViewMode: String, CaseIterable, Identifiable {
-    case details, icons, list, columns, photos
+    case details, icons, list, columns, gallery, photos
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var symbol: String {
@@ -15,6 +15,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
         case .icons: "square.grid.2x2"
         case .list: "list.dash"
         case .columns: "rectangle.split.3x1"
+        case .gallery: "squares.below.rectangle"
         case .photos: "photo.on.rectangle"
         }
     }
@@ -110,21 +111,79 @@ func pictureShape(_ url: URL) -> CGFloat {
         return true
     }
 
-    /// The right-click menu: the same commands as the menu bar, for what was clicked (already selected by the view).
+    /// The right-click menu, in Finder's order: the same commands as the menu bar, for what was clicked (already selected by the view).
     func menu(picked: Set<URL>) -> NSMenu {
         activate()
         let b = browser, menu = NSMenu()
         let ids = picked.isEmpty
-            ? ["newFolder", "paste", "moveHere", "-", "info", "reveal", "copyPath", "favorite", "-", "refresh"]
-            : ["open", "openTab", "quicklook", "-", "rename", "batchRename", "cut", "copy", "duplicate", "copyPath", "-",
-               "compress", "extract", "browseArchive", "newFolderWith", "favorite", "shelf", "-", "info", "reveal", "-", "trash", "delete"]
+            ? ["newFolder", "paste", "moveHere", "-", "info", "terminal", "reveal", "copyPath", "favorite", "dock", "-", "refresh"]
+            // Finder's order (open, trash, info…quick look, copy, share), then what only Sift has
+            : ["open", "openWith", "showPackage", "showOriginal", "openTab", "-", "trash", "-", "info", "rename", "batchRename", "compress", "extract", "browseArchive", "duplicate", "alias",
+               "quicklook", "print", "-", "cut", "copy", "copyPath", "share", "-", "tagRow", "tags", "-", "newFolderWith", "favorite", "dock", "shelf", "terminal", "reveal", "-", "delete"]
+        let one = picked.count == 1 ? picked.first : nil, folders = picked.allSatisfy { item($0).isDir }
+        /// Whether the command means anything for what was clicked.
+        func wanted(_ id: String) -> Bool {
+            switch id {
+            case "batchRename": picked.count > 1
+            case "favorite", "dock": picked.isEmpty || folders
+            case "showPackage": one.map(isPackage) ?? false
+            case "showOriginal": one.flatMap(original) != nil
+            case "print": !picked.contains { item($0).isDir }
+            case "terminal": picked.isEmpty || (one != nil && folders)
+            default: true
+            }
+        }
         for id in ids {
             if id == "-" { if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) } }
-            else if let c = Cmd.named(id), c.fits(picked), id != "batchRename" || picked.count > 1, id != "favorite" || picked.isEmpty || picked.allSatisfy({ item($0).isDir }) {
-                menu.addItem(ActionItem(c.title) { c.go(b) })
+            else if id == "openWith" { if let item = openWith(picked) { menu.addItem(item) } }
+            else if id == "share" { menu.addItem(NSSharingServicePicker(items: picked.sorted { $0.path < $1.path }).standardShareMenuItem) }
+            else if id == "tagRow" {   // Finder's row of colour dots
+                let sets = picked.map { Set(Tags.of($0)) }
+                let row = NSMenuItem()
+                row.view = TagRow(on: sets.dropFirst().reduce(sets.first ?? []) { $0.intersection($1) }) { b.toggleTag($0, on: picked) }
+                menu.addItem(row)
+            }
+            else if let c = Cmd.named(id), c.fits(picked), wanted(id) {
+                let one = id == "compress" && picked.count == 1 ? "Compress “\(picked.first!.lastPathComponent)”" : c.title
+                let item = ActionItem(one) { c.go(b) }
+                item.image = Actions.symbols[id].flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+                menu.addItem(item)
             }
         }
         return menu
+    }
+    private static let symbols = [
+        "open": "arrow.up.forward.square", "openTab": "macwindow.badge.plus", "trash": "trash", "info": "info.circle", "rename": "pencil", "batchRename": "character.cursor.ibeam",
+        "compress": "doc.zipper", "extract": "shippingbox", "browseArchive": "archivebox", "duplicate": "plus.square.on.square", "alias": "arrowshape.turn.up.right", "quicklook": "eye",
+        "cut": "scissors", "copy": "doc.on.doc", "copyPath": "link", "newFolderWith": "folder.badge.plus", "favorite": "star", "shelf": "tray.and.arrow.down", "reveal": "folder",
+        "delete": "trash.slash", "newFolder": "folder.badge.plus", "paste": "doc.on.clipboard", "moveHere": "arrow.right.doc.on.clipboard", "refresh": "arrow.clockwise",
+        "showPackage": "shippingbox", "showOriginal": "arrow.uturn.backward", "print": "printer", "tags": "tag", "dock": "dock.arrow.down.rectangle", "terminal": "terminal"]
+
+    /// Finder's Open With, for files: the usual app first, then the others that can open the first picked file, then any app at all.
+    private func openWith(_ picked: Set<URL>) -> NSMenuItem? {
+        let files = picked.sorted { $0.path < $1.path }, ws = NSWorkspace.shared
+        guard let first = files.first, !files.contains(where: { item($0).isDir }) else { return nil }
+        let sub = NSMenu(), usual = ws.urlForApplication(toOpen: first)
+        var seen: Set<String> = []
+        func add(_ app: URL, note: String = "") {
+            let name = FileManager.default.displayName(atPath: app.path)
+            guard seen.insert(name).inserted else { return }   // two copies of one app show once
+            let entry = ActionItem(name + note) { ws.open(files, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
+            let icon = ws.icon(forFile: app.path); icon.size = NSSize(width: 16, height: 16); entry.image = icon
+            sub.addItem(entry)
+        }
+        if let usual { add(usual, note: " (default)"); sub.addItem(.separator()) }
+        let others = ws.urlsForApplications(toOpen: first).filter { $0 != usual }
+        for app in others.sorted(by: { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }) { add(app) }
+        if sub.items.last?.isSeparatorItem == false { sub.addItem(.separator()) }
+        sub.addItem(ActionItem("Other…") {
+            let panel = NSOpenPanel()
+            panel.directoryURL = URL(fileURLWithPath: "/Applications"); panel.allowedContentTypes = [.application]; panel.prompt = "Open"
+            if panel.runModal() == .OK, let app = panel.url { ws.open(files, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
+        })
+        let top = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+        top.submenu = sub
+        return top
     }
 }
 

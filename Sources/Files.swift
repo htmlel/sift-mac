@@ -53,18 +53,32 @@ func list(_ dir: URL, hidden: Bool) throws -> [Item] {
 
 /// Filters (see Query), sorts, and puts folders first. Ties go to the second sort column, then to the name.
 func arrange(_ items: [Item], filter: String, sort: Sort) -> [Item] {
+    let hits = Query(filter).filter(items)
+    /// For what a listing doesn't carry: looked up once per file, and only when that sort is chosen, so plain listing stays as fast as before.
+    func by<T: Comparable>(_ value: (Item) -> T) -> (Item, Item) -> Int {
+        let known = Dictionary(hits.map { ($0.url, value($0)) }, uniquingKeysWith: { a, _ in a })
+        return { a, b in
+            guard let x = known[a.url], let y = known[b.url] else { return 0 }
+            return x < y ? -1 : x > y ? 1 : 0
+        }
+    }
     func order(_ key: String) -> ((Item, Item) -> Int)? {
         switch key {
-        case "name": { $0.name.localizedStandardCompare($1.name).rawValue }
-        case "modified": { $0.modified < $1.modified ? -1 : $0.modified > $1.modified ? 1 : 0 }
-        case "size": { $0.size < $1.size ? -1 : $0.size > $1.size ? 1 : 0 }
-        case "kind": { $0.kind < $1.kind ? -1 : $0.kind > $1.kind ? 1 : 0 }
-        default: nil
+        case "name": return { $0.name.localizedStandardCompare($1.name).rawValue }
+        case "modified": return { $0.modified < $1.modified ? -1 : $0.modified > $1.modified ? 1 : 0 }
+        case "size": return { $0.size < $1.size ? -1 : $0.size > $1.size ? 1 : 0 }
+        case "kind": return { $0.kind < $1.kind ? -1 : $0.kind > $1.kind ? 1 : 0 }
+        case "created", "added":
+            let k: URLResourceKey = key == "created" ? .creationDateKey : .addedToDirectoryDateKey
+            return by { (try? $0.url.resourceValues(forKeys: [k]))?.allValues[k] as? Date ?? .distantPast }
+        case "opened": return by { lastOpened($0.url) ?? .distantPast }
+        case "tags": return by { Tags.of($0.url).first?.lowercased() ?? "\u{10FFFF}" }   // untagged files last
+        default: return nil
         }
     }
     let first = order(sort.key) ?? { _, _ in 0 }, second = order(sort.key2), name = order("name")!
     let (up, up2) = (sort.up ? 1 : -1, sort.up2 ? 1 : -1)
-    let sorted = Query(filter).filter(items).sorted { a, b in
+    let sorted = hits.sorted { a, b in
         let c = first(a, b) * up
         if c != 0 { return c < 0 }
         if let second { let d = second(a, b) * up2; if d != 0 { return d < 0 } }
@@ -159,6 +173,7 @@ func selftest() {
                  && grouped(sample, by: "size").map(\.title) == ["Folders", "Empty", "Under 1 MB"] && grouped(sample, by: "").count == 1, "grouping")
     precondition(Keys.display("cmd+shift+n") == "⇧⌘N" && Keys.display("f2") == "F2" && Keys.display("ctrl+tab") == "⌃⇥" && Keys.shortcut("cmd+=") != nil && Keys.shortcut("") == nil, "shortcut text")
     precondition(InfoView.readable(0o755) == "rwxr-xr-x (755)", "permissions read out")
+    precondition([0o755 >> 6, 0o755 >> 3, 0o755, 0o700, 0o733].map(InfoView.privilege) == ["Read & Write", "Read only", "Read only", "No Access", "Write only (Drop Box)"], "permissions in words")
     let taken = dir.appendingPathComponent("taken.txt"), other = dir.appendingPathComponent("sub/taken.txt")
     try! fm.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
     try! "1".write(to: taken, atomically: true, encoding: .utf8); try! "2".write(to: other, atomically: true, encoding: .utf8)
@@ -172,5 +187,21 @@ func selftest() {
         let t1 = Date(), n = arrange(items, filter: "", sort: Sort()).count
         print("\(n) items: listed in \(Int(t1.timeIntervalSince(t0) * 1000)) ms, sorted in \(Int(Date().timeIntervalSince(t1) * 1000)) ms")
     }
+    precondition(followed(["/a/b", "/a/b/c", "/a/bc", "/x"], from: "/a/b", to: "/a/z") == ["/a/z", "/a/z/c", "/a/bc", "/x"], "favorites follow a rename")
+    let tile = dockTile(URL(fileURLWithPath: "/Users/Shared", isDirectory: true))["tile-data"] as? [String: Any]
+    precondition((tile?["file-data"] as? [String: Any])?["_CFURLString"] as? String == "file:///Users/Shared/", "Dock entry has the folder's address")
+    precondition(InfoView.changed(0o644, shift: 0, privilege: 0, folder: false) == 0o640 && InfoView.changed(0o755, shift: 3, privilege: 6, folder: true) == 0o775, "permissions changed")
+    precondition(InfoView.changed(0o755, shift: 6, privilege: 4, folder: false) == 0o555 && InfoView.changed(0o700, shift: 0, privilege: 4, folder: true) == 0o705, "x follows read")
+    // Finder's tags: set, read back, searched for, sorted by
+    let tagged = dir.appendingPathComponent("a9.txt")
+    try! Tags.set(["Red", "work"], on: tagged)
+    precondition(Tags.of(tagged) == ["Red", "work"], "a tag set is a tag read")
+    precondition(arrange(all, filter: "tag:red", sort: Sort()).map(\.name) == ["a9.txt"], "tag: finds tagged files")
+    precondition(arrange(all, filter: "", sort: Sort(key: "tags")).map(\.name) == ["z", "a9.txt", "a10.txt", "B.txt"], "sorted by tags, untagged last")
+    precondition(arrange(all, filter: "", sort: Sort(key: "created")).count == 4, "sorted by date created")
+    precondition(Tags.toggled("Red", in: [["Red"], []]) == [["Red"], ["Red"]] && Tags.toggled("Red", in: [["Red"], ["Red", "x"]]) == [[], ["x"]], "a tag click adds, or removes when all have it")
+    precondition(Tags.parse("Red, work,, red ") == ["Red", "work"], "typed tags")
+    precondition(Query("tag:Red;work").tags == ["red", "work"] && Query("tag:Red").spotlight == "kMDItemUserTags == \"red\"c", "tag: in a search")
+    precondition(Query("recent:").recent && Query("recent:").spotlight?.contains("kMDItemLastUsedDate") == true, "recent: in a search")
     print("selftest ok")
 }

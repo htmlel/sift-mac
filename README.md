@@ -16,9 +16,15 @@ written from scratch in Swift; it shares no code with Arke.
 - Vertical tabs: pin, rename, reorder, close others, reopen closed (⇧⌘T),
   ⌘1–9 to jump, ⌃Tab to cycle. Tabs come back after a restart.
 - Split view (⌘D) with two folders side by side.
-- Views: Icons in four sizes with real thumbnails, List, Details, Columns
-  and Photos (pictures and videos by month). ⌥⌘1–⌥⌘9 switch views, ⌘+ / ⌘−
-  resize icons. Each folder remembers its view and sort.
+- Views: Icons in four sizes with real thumbnails, List, Details, Columns,
+  Gallery (a big preview over a strip of the folder) and Photos (pictures
+  and videos by month). ⌥⌘1–⌥⌘9 switch views, ⌘+ / ⌘− resize icons. Each
+  folder remembers its view and sort.
+- Details columns you choose (right-click the headings): Date Modified,
+  Created, Added, Last Opened, Size, Kind and Tags. Sort by any of them.
+- Go menu with Finder's places and shortcuts: Recents (⇧⌘F), Documents,
+  Desktop, Downloads, Home, Computer, AirDrop, iCloud Drive, Applications,
+  Utilities, Trash and recent folders.
 - Type a path (⌘L, Tab completes), Back / Forward (⌘[ / ⌘]), up (⌘↑ or
   Backspace).
 - Home page with favorites, recent folders and recent files, a folder tree,
@@ -37,14 +43,22 @@ written from scratch in Swift; it shares no code with Arke.
   Selection (⌃⌘N).
 - Compress to zip, extract archives, browse inside an archive.
 - Paste a picture or text from the clipboard as a new file.
-- Get Info, folder sizes, Copy Path (⌥⌘C).
+- Get Info in its own window, like Finder's, and editable: tags, Locked,
+  Open with (and Change All), comments, custom icon, permissions.
+- Folder sizes, Copy Path (⌥⌘C).
+- Open With, Share, Services and Quick Actions in the right-click menu.
+- Make Alias (⌃⌘A), Show Original, Show Package Contents, Print (⌘P),
+  Open in Terminal, Add to Dock, Empty Trash (⇧⌘⌫), Eject (⌘E).
+- Finder tags: colour dots next to names, a row of colours in the
+  right-click menu, a Tags section in the sidebar.
 - Drag in and out, drop onto folders, spring-loaded folders.
 
 **Search**
 - Instant filter as you type in the current folder.
 - Search this folder, its subfolders or the whole Mac, with filters such as
-  `type:`, `ext:`, `size:`, `dm:` (date modified), `file:`, `folder:` and
-  `content:`.
+  `type:`, `ext:`, `size:`, `dm:` (date modified), `tag:`, `recent:`,
+  `file:`, `folder:` and `content:`.
+- Save a search as a Smart Folder in the sidebar (⌥⌘N).
 
 **Other**
 - Connect to Server (⇧⌘K): SMB, AFP, WebDAV, FTP and NFS.
@@ -78,6 +92,9 @@ written from scratch in Swift; it shares no code with Arke.
   Finder" in other apps. macOS doesn't let another app take those over.
 - Dragging a tab out of the window isn't supported; use Move Tab to New
   Window instead.
+- Empty Trash and saving a file's comment go through Finder, so macOS asks
+  once to let Sift control Finder.
+- Put Back only works for things Sift itself moved to the Trash (use Undo).
 
 ## Building from source
 
