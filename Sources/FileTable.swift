@@ -18,7 +18,7 @@ struct FileTable: NSViewRepresentable {
         let table = KeyTable(), me = context.coordinator
         // Finder's columns; right-click the headings to choose which show
         for (id, title, width) in [("name", "Name", 280.0), ("modified", "Date Modified", 130), ("created", "Date Created", 130), ("added", "Date Added", 130),
-                                   ("opened", "Date Last Opened", 130), ("size", "Size", 70), ("kind", "Kind", 120), ("tags", "Tags", 110)] {
+                                   ("opened", "Date Last Opened", 130), ("size", "Size", 70), ("kind", "Kind", 120), ("tags", "Tags", 110), ("git", "Git", 100)] {
             let column = NSTableColumn(identifier: .init(id))
             (column.title, column.width, column.minWidth) = (title, width, id == "name" ? 140 : 50)
             column.resizingMask = id == "name" ? [.autoresizingMask, .userResizingMask] : .userResizingMask   // only Name stretches with the window
@@ -109,6 +109,7 @@ struct FileTable: NSViewRepresentable {
                     guard let self, let table else { return }
                     column.isHidden.toggle()
                     Prefs.shared.columns = table.tableColumns.filter { !$0.isHidden }.map(\.identifier.rawValue)
+                    self.pane.loadGit()
                     table.headerView?.menu = self.headerMenu(table)
                     table.sizeToFit()
                 }
@@ -156,6 +157,7 @@ struct FileTable: NSViewRepresentable {
                 cell.textField?.stringValue = ((try? i.url.resourceValues(forKeys: [key]))?.allValues[key] as? Date)?.formatted(date: .numeric, time: .shortened) ?? "--"
             case "opened": cell.textField?.stringValue = lastOpened(i.url)?.formatted(date: .numeric, time: .shortened) ?? "--"
             case "tags": cell.textField?.stringValue = Tags.of(i.url).joined(separator: ", ")
+            case "git": cell.textField?.stringValue = GitMarks.word(for: i.url)
             default: cell.textField?.stringValue = (try? i.url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription ?? ""
             }
             return cell

@@ -209,5 +209,27 @@ func selftest() {
     precondition(Tags.parse("Red, work,, red ") == ["Red", "work"], "typed tags")
     precondition(Query("tag:Red;work").tags == ["red", "work"] && Query("tag:Red").spotlight == "kMDItemUserTags == \"red\"c", "tag: in a search")
     precondition(Query("recent:").recent && Query("recent:").spotlight?.contains("kMDItemLastUsedDate") == true, "recent: in a search")
+    // Convert: only into formats macOS can write, never into the file's own, and the job is undone by trashing the new file
+    func u(_ names: String...) -> [URL] { names.map { dir.appendingPathComponent($0) } }
+    precondition(convertTargets(u("a.PNG", "b.jpeg"), mp3: false, webp: false) == ["jpg", "png", "heic", "tiff"] && convertTargets(u("a.jpeg"), mp3: true, webp: true) == ["png", "heic", "tiff", "webp"], "pictures")
+    precondition(convertTargets(u("a.mp3"), mp3: true, webp: true) == ["m4a", "wav", "aiff", "flac"] && convertTargets(u("a.wav"), mp3: true, webp: false) == ["m4a", "aiff", "flac", "mp3"], "sound; MP3 only with its tool")
+    precondition(convertTargets(u("a.png", "b.mp3")).isEmpty && convertTargets(u("a.txt")).isEmpty && convertTargets([]).isEmpty, "nothing for a mix or other files")
+    precondition(converter(u("a.png")[0], u("a.jpg")[0])!.arguments.prefix(3) == ["-s", "format", "jpeg"] && converter(u("a.wav")[0], u("a.flac")[0])!.tool.hasSuffix("afconvert") && converter(u("a.png")[0], u("a.txt")[0]) == nil)
+    let png = dir.appendingPathComponent("pic.png"), jpg = dir.appendingPathComponent("pic.jpg")
+    let dot = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    try! dot.representation(using: .png, properties: [:])!.write(to: png)
+    precondition(run([.convert(png, jpg)]) == [.trash(jpg)] && (try! Data(contentsOf: jpg)).prefix(2) == Data([0xFF, 0xD8]), "a PNG becomes a real JPEG")
+    precondition(perform([.convert(png, jpg)], control: quiet, report: silent).error != nil, "an existing file is never replaced")
+    // Comparing panes
+    func it(_ name: String, _ size: Int64, _ age: TimeInterval, dir isDir: Bool = false) -> Item {
+        Item(url: URL(fileURLWithPath: "/x/" + name), name: name, isDir: isDir, size: size, modified: Date(timeIntervalSince1970: 1000 - age), kind: "")
+    }
+    let mine = [it("same", 5, 0), it("onlyMine", 5, 0), it("bigger", 9, 0), it("newer", 5, 0), it("older", 5, 100), it("fat", 5, 0), it("sub", -1, 0, dir: true)]
+    let theirs = [it("SAME", 5, 0), it("bigger", 5, 0), it("newer", 5, 100), it("older", 5, 0), it("fat", 5, 2), it("sub", -1, 500, dir: true)]
+    precondition(Set(differing(mine, from: theirs).map(\.lastPathComponent)) == ["onlyMine", "bigger", "newer"], "missing, another size or newer; two seconds and folder dates don't count")
+    // Git column
+    let marks = gitMarks("?? new.txt\0 M Sources/deep/a.swift\0R  b.txt\0old.txt\0?? dir/\0UU both.txt\0", root: "/r")
+    precondition(marks == ["/r/new.txt": "New", "/r/Sources/deep/a.swift": "Modified", "/r/Sources/deep": "Changes inside", "/r/Sources": "Changes inside",
+                           "/r/b.txt": "Renamed", "/r/dir": "New", "/r/both.txt": "Conflict"], "git status read: \(marks)")
     print("selftest ok")
 }

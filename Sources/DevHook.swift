@@ -42,6 +42,9 @@ import UniformTypeIdentifiers
             if let field = window?.firstResponder as? NSTextView { field.selectAll(nil); field.insertText(arg, replacementRange: field.selectedRange()); field.insertNewline(nil) } else { print("no text field has the keyboard") }
         case "select": let names = Set(arg.split(separator: "|").map(String.init)); browser.pane.selection = Set(browser.pane.shown.filter { names.contains($0.name) }.map(\.url))   // select=a.txt|b.txt
         case "workspace": browser.loadWorkspace(arg)
+        case "convert": browser.convert(browser.pane.picked, to: arg)                                 // convert=jpg, on the selection
+        case "column+": Prefs.shared.columns.append(arg); browser.pane.loadGit()                      // column+=git: show a details column (this run only)
+        case "git": print("git:", browser.pane.shown.prefix(40).compactMap { i in let w = GitMarks.word(for: i.url); return w.isEmpty ? nil : "\(i.name)=\(w)" })
         case "each": browser.sheet = .clash          // the "choose for each" sheet of a waiting name question
         case "column": if let last = browser.pane.trail.last { last.selection = Set(last.shown.filter { $0.name == arg }.map(\.url)) }   // select in the last column
         case "where": print("view=\(browser.pane.view.rawValue) size=\(Int(browser.pane.iconSize)) columns=\(browser.pane.trail.count + 1) here=\(browser.pane.here.lastPathComponent) picked=\(browser.pane.picked.map(\.lastPathComponent).sorted())")

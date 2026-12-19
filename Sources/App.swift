@@ -101,6 +101,7 @@ struct RootView: View {
             switch sheet {
             case .rename(let urls): BatchRenameView(browser: browser, urls: urls)
             case .archive(let url): ArchiveView(browser: browser, archive: url)
+            case .usage(let url): DiskUsageView(browser: browser, dir: url)
             case .palette: PaletteView(browser: browser)
             case .connect: ConnectView(browser: browser)
             case .clash: if let ask = browser.ask { ClashView(browser: browser, ask: ask) }

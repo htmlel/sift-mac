@@ -14,6 +14,7 @@ enum Step: Sendable, Equatable {
     case remove(URL)         // deleted for good
     case zip([URL], URL)     // files, the new .zip
     case unpack(URL, URL)    // an archive, the new folder its contents go into
+    case convert(URL, URL)   // a picture or sound file, the new file in another format (its extension says which)
 }
 
 func isArchive(_ url: URL) -> Bool { ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "xz", "txz"].contains(url.pathExtension.lowercased()) }
@@ -205,6 +206,11 @@ func perform(_ steps: [Step], control: Control, report: @escaping @Sendable (Dou
                 if archive.pathExtension.lowercased() == "zip" { try runTool("/usr/bin/ditto", ["-x", "-k", archive.path, dest.path], control: control, partial: dest) }
                 else { try runTool("/usr/bin/bsdtar", ["-xf", archive.path, "-C", dest.path], control: control, partial: dest) }
                 undo.append(.trash(dest))
+            case .convert(let file, let out):
+                guard let (tool, arguments) = converter(file, out) else { throw Problem(errorDescription: "Sift can't convert to \(out.pathExtension).") }
+                guard !fm.fileExists(atPath: out.path) else { throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: out.path]) }   // sips would replace it
+                try runTool(tool, arguments, control: control, partial: out)
+                undo.append(.trash(out))
             }
             (progress.base, progress.inTree, progress.current) = (progress.base + (size ?? 0), 0, 0)
         }

@@ -116,10 +116,10 @@ func pictureShape(_ url: URL) -> CGFloat {
         activate()
         let b = browser, menu = NSMenu()
         let ids = picked.isEmpty
-            ? ["newFolder", "paste", "moveHere", "-", "info", "terminal", "reveal", "copyPath", "favorite", "dock", "-", "refresh"]
+            ? ["newFolder", "paste", "moveHere", "-", "info", "diskUsage", "terminal", "reveal", "copyPath", "favorite", "dock", "-", "refresh"]
             // Finder's order (open, trash, info…quick look, copy, share), then what only Sift has
-            : ["open", "openWith", "showPackage", "showOriginal", "openTab", "-", "trash", "delete", "-", "info", "rename", "batchRename", "compress", "extract", "browseArchive", "duplicate", "alias",
-               "quicklook", "print", "-", "cut", "copy", "copyPath", "share", "-", "tagRow", "tags", "-", "newFolderWith", "favorite", "dock", "shelf", "terminal", "reveal"]
+            : ["open", "openWith", "showPackage", "showOriginal", "openTab", "-", "trash", "delete", "-", "info", "rename", "batchRename", "compress", "extract", "browseArchive", "convert", "duplicate", "alias",
+               "quicklook", "print", "-", "cut", "copy", "copyPath", "copyAcross", "moveAcross", "share", "-", "tagRow", "tags", "-", "newFolderWith", "favorite", "dock", "shelf", "diskUsage", "terminal", "reveal"]
         let one = picked.count == 1 ? picked.first : nil, folders = picked.allSatisfy { item($0).isDir }
         /// Whether the command means anything for what was clicked.
         func wanted(_ id: String) -> Bool {
@@ -129,13 +129,23 @@ func pictureShape(_ url: URL) -> CGFloat {
             case "showPackage": one.map(isPackage) ?? false
             case "showOriginal": one.flatMap(original) != nil
             case "print": !picked.contains { item($0).isDir }
-            case "terminal": picked.isEmpty || (one != nil && folders)
+            case "terminal", "diskUsage": picked.isEmpty || (one != nil && folders)
+            case "copyAcross", "moveAcross": b.otherPane != nil
             default: true
             }
         }
         for id in ids {
             if id == "-" { if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) } }
             else if id == "openWith" { if let item = openWith(picked) { menu.addItem(item) } }
+            else if id == "convert" {   // the formats these files can become, as a submenu
+                let formats = convertTargets(Array(picked))
+                if !formats.isEmpty {
+                    let top = NSMenuItem(title: "Convert to", action: nil, keyEquivalent: ""), sub = NSMenu()
+                    for ext in formats { sub.addItem(ActionItem(["jpg": "JPEG", "webp": "WebP"][ext] ?? ext.uppercased()) { b.convert(picked, to: ext) }) }
+                    (top.submenu, top.image) = (sub, NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil))
+                    menu.addItem(top)
+                }
+            }
             else if id == "share" { menu.addItem(NSSharingServicePicker(items: picked.sorted { $0.path < $1.path }).standardShareMenuItem) }
             else if id == "tagRow" {   // Finder's row of colour dots
                 let sets = picked.map { Set(Tags.of($0)) }
@@ -157,7 +167,8 @@ func pictureShape(_ url: URL) -> CGFloat {
         "compress": "doc.zipper", "extract": "shippingbox", "browseArchive": "archivebox", "duplicate": "plus.square.on.square", "alias": "arrowshape.turn.up.right", "quicklook": "eye",
         "cut": "scissors", "copy": "doc.on.doc", "copyPath": "link", "newFolderWith": "folder.badge.plus", "favorite": "star", "shelf": "tray.and.arrow.down", "reveal": "folder",
         "delete": "trash.slash", "newFolder": "folder.badge.plus", "paste": "doc.on.clipboard", "moveHere": "arrow.right.doc.on.clipboard", "refresh": "arrow.clockwise",
-        "showPackage": "shippingbox", "showOriginal": "arrow.uturn.backward", "print": "printer", "tags": "tag", "dock": "dock.arrow.down.rectangle", "terminal": "terminal"]
+        "showPackage": "shippingbox", "showOriginal": "arrow.uturn.backward", "print": "printer", "tags": "tag", "dock": "dock.arrow.down.rectangle", "terminal": "terminal",
+        "copyAcross": "arrow.right.square", "moveAcross": "arrow.right.to.line", "diskUsage": "chart.pie"]
 
     /// Finder's Open With, for files: the usual app first, then the others that can open the first picked file, then any app at all.
     private func openWith(_ picked: Set<URL>) -> NSMenuItem? {

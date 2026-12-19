@@ -8,21 +8,27 @@ search with filters, and every file change undoable.
 
 The feature set is modelled on [Arke](https://github.com/Koimsurai/Arke),
 a file manager for Windows and Linux. Sift is a separate, native Mac app
-written from scratch in Swift; it shares no code with Arke.
+written from scratch in Swift; it shares no code with Arke. Disk usage,
+Convert and comparing the two panes follow ideas from
+[rustyfiles](https://github.com/gelenmedya/rustyfiles), again with no
+shared code.
 
 ## Features
 
 **Browsing**
 - Vertical tabs: pin, rename, reorder, close others, reopen closed (⇧⌘T),
   ⌘1–9 to jump, ⌃Tab to cycle. Tabs come back after a restart.
-- Split view (⌘D) with two folders side by side.
+- Split view (⌘D) with two folders side by side. Copy or Move to Other Pane
+  (F5 / F6), and Select Differences from Other Pane (⇧F2) picks what the
+  other folder lacks or has older or in another size.
 - Views: Icons in four sizes with real thumbnails, List, Details, Columns,
   Gallery (a big preview over a strip of the folder) and Photos (pictures
   and videos by month). ⌥⌘1–⌥⌘9 switch views, ⌘+ / ⌘− resize icons. The
   view you pick stays as you browse, as in Finder; each folder remembers
   its sort.
 - Details columns you choose (right-click the headings): Date Modified,
-  Created, Added, Last Opened, Size, Kind and Tags. Sort by any of them.
+  Created, Added, Last Opened, Size, Kind, Tags and Git (Modified, New,
+  Changes inside…). Sort by any of the first seven.
 - Go menu with Finder's places and shortcuts: Recents (⇧⌘F), Documents,
   Desktop, Downloads, Home, Computer, AirDrop, iCloud Drive, Applications,
   Utilities, Trash and recent folders.
@@ -43,10 +49,16 @@ written from scratch in Swift; it shares no code with Arke.
 - Rename in place (F2), rename many at once (⇧⌘R), New Folder with
   Selection (⌃⌘N).
 - Compress to zip, extract archives, browse inside an archive.
+- Convert from the right-click menu: pictures to JPEG, PNG, HEIC or TIFF,
+  sound to M4A, WAV, AIFF or FLAC. The new file lands next to the original.
+  WebP and MP3 are offered too once their encoders are installed
+  (`brew install webp ffmpeg`): macOS has none of its own.
 - Paste a picture or text from the clipboard as a new file.
 - Get Info in its own window, like Finder's, and editable: tags, Locked,
   Open with (and Change All), comments, custom icon, permissions.
 - Folder sizes, Copy Path (⌥⌘C).
+- Show Disk Usage: what takes the space in a folder, biggest first;
+  double-click a folder to look inside it.
 - Open With, Share, Services and Quick Actions in the right-click menu.
 - Make Alias (⌃⌘A), Show Original, Show Package Contents, Print (⌘P),
   Open in Terminal, Add to Dock, Empty Trash (⇧⌘⌫), Eject (⌘E).

@@ -104,12 +104,16 @@ import UniformTypeIdentifiers
                 try Task.checkCancellation()
                 (self.all, self.shown, error, stale, loading, listedDeep) = (all, shown, nil, false, false, cached == nil ? deep : listedDeep)
                 version += 1
+                if cached == nil { loadGit() }
                 // Never keep a selected file the user can no longer see: Trash would take it too.
                 if !selection.isEmpty { selection.formIntersection(shown.map(\.url)) }
             } catch is CancellationError {
             } catch { (all, shown, self.error, loading) = ([], [], error.localizedDescription, false); version += 1 }
         }
     }
+
+    /// Tells the views to draw the rows again (something beside the listing changed: a size, a git word).
+    func touch() { version += 1 }
 
     /// Adds up what is inside each folder shown, off the main thread; the Size column fills in as the answers come.
     func measureFolders() {
@@ -214,8 +218,8 @@ enum FolderPrefs {
     var confirmDelete: Set<URL>?
     var failure: String?
     enum Sheet: Identifiable {
-        case rename([URL]), archive(URL), palette, connect, clash
-        var id: String { switch self { case .rename: "rename"; case .archive: "archive"; case .palette: "palette"; case .connect: "connect"; case .clash: "clash" } }
+        case rename([URL]), archive(URL), usage(URL), palette, connect, clash
+        var id: String { switch self { case .rename: "rename"; case .archive: "archive"; case .usage: "usage"; case .palette: "palette"; case .connect: "connect"; case .clash: "clash" } }
     }
     var sheet: Sheet?
     var shelf: [URL] = []      // files being carried from one folder to another
