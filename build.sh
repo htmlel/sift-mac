@@ -21,4 +21,5 @@ codesign --force -s "${ID:--}" "$APP"
 "$APP/Contents/MacOS/Sift" --selftest "$@"
 
 # Install the fresh build in Applications
-rm -rf "/Applications/Sift.app" && ditto "$APP" "/Applications/Sift.app"
+# Copied next to it first and swapped in, so the taskbar never catches a half-copied app (it showed a blank icon)
+rm -rf "/Applications/.Sift.new" && ditto "$APP" "/Applications/.Sift.new" && rm -rf "/Applications/Sift.app" && mv "/Applications/.Sift.new" "/Applications/Sift.app"
