@@ -189,6 +189,9 @@ struct FileGrid: NSViewRepresentable {
         // Drag out: the real file. Drop in: copy into this folder.
         func collectionView(_ grid: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { true }
         func collectionView(_ grid: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { item(path).url as NSURL }
+        func collectionView(_ grid: NSCollectionView, draggingSession: NSDraggingSession, willBeginAt point: NSPoint, forItemsAt paths: Set<IndexPath>) {
+            if !FolderPrefs.persistent { print("drag began:", paths.map { item($0).name }.sorted()) }   // test runs say so, since a drag can't be seen from a script
+        }
         func collectionView(_ grid: NSCollectionView, validateDrop info: NSDraggingInfo, proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
                             dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
             aim.aim(info, folder: folder(at: proposedIndexPath.pointee as IndexPath, dropOperation.pointee), dir: pane.dir) { pane.go($0) }
@@ -268,13 +271,23 @@ final class KeyGrid: NSCollectionView, NSServicesMenuRequestor {
     private var anchor: IndexPath?   // where a Shift-click's range starts: the last item clicked without Shift
     override func mouseDown(with event: NSEvent) {
         let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        var event = event
         // Shift-click picks everything from the last plain click to here, as Finder's lists and Windows do. AppKit alone adds just the one item.
         if event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.command), let hit, let from = anchor ?? selectionIndexPaths.min() {
-            selectionIndexPaths = Set(span(from, hit, counts: (0..<numberOfSections).map { numberOfItems(inSection: $0) }))
-            owner?.publish(self)
-            return
+            // Only a click does that. A Shift-drag carries the files off as any drag does: Shift is then for the app they are dropped on (VS Code opens them in the editor).
+            var dragged = false
+            while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: .distantFuture, inMode: .eventTracking, dequeue: true), next.type != .leftMouseUp {
+                if hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) > 4 { dragged = true; break }
+            }
+            guard dragged, let plain = NSEvent.mouseEvent(with: .leftMouseDown, location: event.locationInWindow, modifierFlags: event.modifierFlags.subtracting(.shift), timestamp: event.timestamp,
+                                                          windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) else {
+                selectionIndexPaths = Set(span(from, hit, counts: (0..<numberOfSections).map { numberOfItems(inSection: $0) }))
+                owner?.publish(self)
+                return
+            }
+            event = plain   // without Shift, so the grid drags what is selected and doesn't add to it
         }
-        if hit != nil { anchor = hit }
+        else if hit != nil { anchor = hit }
         super.mouseDown(with: event)
         if event.clickCount == 2 { owner?.open(in: self) }
     }
