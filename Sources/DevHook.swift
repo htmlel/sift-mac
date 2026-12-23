@@ -101,6 +101,11 @@ import UniformTypeIdentifiers
                 NSMenu.popUpContextMenu(menu, with: click, for: list)
             }
         case "tag": browser.toggleTag(arg, on: browser.pane.picked)   // tag=Red: Finder's colour dot, clicked
+        case "shiftclick":   // shiftclick=<name>: a Shift-click on that file in the icon, list or columns view
+            if let grid = find(KeyGrid.self, in: window?.contentView), let window, let path = grid.owner?.paths(where: { $0.name == arg }).first, let box = grid.layoutAttributesForItem(at: path)?.frame,
+               let click = NSEvent.mouseEvent(with: .leftMouseDown, location: grid.convert(NSPoint(x: box.midX, y: box.midY), to: nil), modifierFlags: .shift, timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { grid.mouseDown(with: click) }
+            else { print("shiftclick: no such file in a grid view") }
         case "rightclick":   // the right-click menu for the picked files, with submenus
             for i in Actions(browser: browser, tab: browser.tab, pane: browser.pane, home: browser.pane).menu(picked: browser.pane.picked).items {
                 print("menu:", i.isSeparatorItem ? "--" : i.view != nil ? "(colour dots)" : i.title, i.image == nil ? "" : "[icon]", i.submenu.map { "> " + $0.items.map { $0.isSeparatorItem ? "--" : $0.title }.joined(separator: " | ") } ?? "")

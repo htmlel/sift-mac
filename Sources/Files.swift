@@ -220,6 +220,10 @@ func selftest() {
     try! dot.representation(using: .png, properties: [:])!.write(to: png)
     precondition(run([.convert(png, jpg)]) == [.trash(jpg)] && (try! Data(contentsOf: jpg)).prefix(2) == Data([0xFF, 0xD8]), "a PNG becomes a real JPEG")
     precondition(perform([.convert(png, jpg)], control: quiet, report: silent).error != nil, "an existing file is never replaced")
+    // Shift-click: the whole run between two items, either way round, across groups
+    func at(_ item: Int, _ section: Int = 0) -> IndexPath { IndexPath(item: item, section: section) }
+    precondition(span(at(1), at(3), counts: [5]) == [at(1), at(2), at(3)] && span(at(3), at(1), counts: [5]) == [at(1), at(2), at(3)] && span(at(2), at(2), counts: [5]) == [at(2)], "a run in one group")
+    precondition(span(at(1, 1), at(1, 0), counts: [3, 2, 4]) == [at(1, 0), at(2, 0), at(0, 1), at(1, 1)], "a run across groups")
     // Comparing panes
     func it(_ name: String, _ size: Int64, _ age: TimeInterval, dir isDir: Bool = false) -> Item {
         Item(url: URL(fileURLWithPath: "/x/" + name), name: name, isDir: isDir, size: size, modified: Date(timeIntervalSince1970: 1000 - age), kind: "")

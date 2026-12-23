@@ -250,6 +250,12 @@ struct FileGrid: NSViewRepresentable {
     }
 }
 
+/// Every item from `a` to `b`, both included, in reading order (through group headings too). `counts`: how many items each section has.
+func span(_ a: IndexPath, _ b: IndexPath, counts: [Int]) -> [IndexPath] {
+    let (low, high) = (min(a, b), max(a, b))
+    return counts.indices.flatMap { s in (0..<counts[s]).map { IndexPath(item: $0, section: s) } }.filter { $0 >= low && $0 <= high }
+}
+
 /// NSCollectionView that hands keys, double-clicks, right-clicks, pinches and focus to the coordinator.
 final class KeyGrid: NSCollectionView, NSServicesMenuRequestor {
     weak var owner: FileGrid.Coordinator?
@@ -259,7 +265,19 @@ final class KeyGrid: NSCollectionView, NSServicesMenuRequestor {
     }
     func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool { servicesWrite(picked, to: board) }
     override func keyDown(with event: NSEvent) { if owner?.key(event, in: self) != true { super.keyDown(with: event) } }
-    override func mouseDown(with event: NSEvent) { super.mouseDown(with: event); if event.clickCount == 2 { owner?.open(in: self) } }
+    private var anchor: IndexPath?   // where a Shift-click's range starts: the last item clicked without Shift
+    override func mouseDown(with event: NSEvent) {
+        let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+        // Shift-click picks everything from the last plain click to here, as Finder's lists and Windows do. AppKit alone adds just the one item.
+        if event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.command), let hit, let from = anchor ?? selectionIndexPaths.min() {
+            selectionIndexPaths = Set(span(from, hit, counts: (0..<numberOfSections).map { numberOfItems(inSection: $0) }))
+            owner?.publish(self)
+            return
+        }
+        if hit != nil { anchor = hit }
+        super.mouseDown(with: event)
+        if event.clickCount == 2 { owner?.open(in: self) }
+    }
     override func menu(for event: NSEvent) -> NSMenu? { owner?.menu(in: self, at: convert(event.locationInWindow, from: nil)) }
     override func becomeFirstResponder() -> Bool { owner?.actions.activate(); return super.becomeFirstResponder() }
     override func magnify(with event: NSEvent) { owner?.pinch(event.magnification) }
