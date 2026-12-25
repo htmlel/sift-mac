@@ -140,6 +140,9 @@ extension Browser {
     func eject() {
         let about = pane.picked.count == 1 ? pane.picked.first! : pane.here
         guard let disk = (try? about.resourceValues(forKeys: [.volumeURLKey]))?.volume, disk.path != "/" else { failure = "The startup disk can't be ejected."; return }
+        eject(disk)
+    }
+    func eject(_ disk: URL) {
         for t in tabs { for p in t.panes where p.dir.path.hasPrefix(disk.path) { p.go(FileManager.default.homeDirectoryForCurrentUser) } }   // leave before it goes
         do { try NSWorkspace.shared.unmountAndEjectDevice(at: disk) } catch { failure = error.localizedDescription }
     }

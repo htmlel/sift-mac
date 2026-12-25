@@ -112,6 +112,15 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Takes files out of the list at once, ahead of the re-listing: a delete shows straight away, as in Finder.
+    /// (The re-listing took 150 to 230 ms in a folder of 4,000 files on the built-in disk, and longer on a card.)
+    func drop(_ urls: Set<URL>) {
+        for p in [self] + trail where p.shown.contains(where: { urls.contains($0.url) }) {
+            p.all.removeAll { urls.contains($0.url) }; p.shown.removeAll { urls.contains($0.url) }
+            p.selection.subtract(urls); p.version += 1
+        }
+    }
+
     /// Tells the views to draw the rows again (something beside the listing changed: a size, a git word).
     func touch() { version += 1 }
 
@@ -154,8 +163,10 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class Job: Identifiable {
     let title: String
     var fraction = 0.0
-    var detail = ""
+    var detail = ""   // the file being copied
+    var stats = ""    // sizes and time left
     var paused = false
+    var visible = false   // a job over in a moment never shows its bar: the list would jump up and back down
     @ObservationIgnored let control = Control()
     init(_ title: String) { self.title = title }
     func togglePause() { paused.toggle(); control.set(paused: paused) }
@@ -431,8 +442,12 @@ enum FolderPrefs {
     /// Runs the steps off the main thread and shows the job while it lasts. Real copies queue up behind each other; everything else runs at once.
     func start(_ name: String, _ steps: [Step], record: Record = .fresh) {
         guard !steps.isEmpty else { return }
-        let job = Job(record == .undone ? "Undo \(name)" : record == .redone ? "Redo \(name)" : name), control = job.control
+        let job = Job(record == .undone ? "Undo \(name)" : record == .redone ? "Redo \(name)" : jobTitle(name, steps)), control = job.control
         jobs.append(job)
+        Task { try? await Task.sleep(for: .milliseconds(300)); job.visible = true }
+        // What is deleted or trashed leaves the lists now; the re-listing at the end brings back anything that could not be removed.
+        let leaving = Set(steps.compactMap { if case .remove(let u) = $0 { u } else if case .trash(let u) = $0 { u } else { nil } })
+        if !leaving.isEmpty { for p in tab.panes { p.drop(leaving) } }
         let heavy = steps.contains { step in
             switch step {
             case .copy: true
@@ -443,7 +458,7 @@ enum FolderPrefs {
         let before = heavy ? queue : nil
         let task = Task {
             await before?.value
-            let result = await Task.detached { perform(steps, control: control) { fraction, file in Task { @MainActor in (job.fraction, job.detail) = (fraction, file) } } }.value
+            let result = await Task.detached { perform(steps, control: control) { fraction, file, stats in Task { @MainActor in (job.fraction, job.detail, job.stats) = (fraction, file, stats) } } }.value
             jobs.removeAll { $0 === job }
             for case .move(let to, let from) in result.undo {   // each move that happened, as its undo
                 let favorites = followed(Prefs.shared.favorites, from: from.path, to: to.path)

@@ -18,8 +18,11 @@ import UniformTypeIdentifiers
         return nil
     }
     setvbuf(stdout, nil, _IONBF, 0)
+    if !FolderPrefs.persistent {   // a test run must not leave its window size or hidden sidebar behind for the real Sift to open with
+        for w in NSApp.windows { w.setFrameAutosaveName(""); find(NSSplitView.self, in: w.contentView)?.autosaveName = nil }
+    }
     for step in script.split(separator: ";") {
-        try? await Task.sleep(for: .milliseconds(800))
+        await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { c.resume() } }   // not Task.sleep: closing the window cancels this task, and the waits must still wait
         print(">", step, "at", Int(ProcessInfo.processInfo.systemUptime * 1000) % 100000, "ms")
         let parts = step.split(separator: "=", maxSplits: 1).map(String.init), arg = parts.count > 1 ? parts[1] : ""
         let window = NSApp.windows.first { $0.isVisible && !($0 is NSPanel) }
@@ -115,15 +118,31 @@ import UniformTypeIdentifiers
                 let p = window.convertPoint(toScreen: grid.convert(NSPoint(x: box.midX, y: box.midY), to: nil))
                 print("spot:", Int(p.x), Int(screen.frame.height - p.y))
             }
+        case "spotside":   // spotside=<row>: where that row of the sidebar is on the screen, from the top left, for a real pointer test
+            func tables(_ v: NSView) -> [NSTableView] { (v is NSTableView && !(v is KeyTable) ? [v as! NSTableView] : []) + v.subviews.flatMap(tables) }
+            if let list = window?.contentView.flatMap(tables)?.first, let window, let screen = window.screen, let row = Int(arg), row < list.numberOfRows {
+                let box = list.rect(ofRow: row), p = window.convertPoint(toScreen: list.convert(NSPoint(x: box.midX, y: box.midY), to: nil))
+                print("spotside:", Int(p.x), Int(screen.frame.height - p.y), "of", list.numberOfRows, "rows")
+            }
         case "rightclick":   // the right-click menu for the picked files, with submenus
             for i in Actions(browser: browser, tab: browser.tab, pane: browser.pane, home: browser.pane).menu(picked: browser.pane.picked).items {
                 print("menu:", i.isSeparatorItem ? "--" : i.view != nil ? "(colour dots)" : i.title, i.image == nil ? "" : "[icon]", i.submenu.map { "> " + $0.items.map { $0.isSeparatorItem ? "--" : $0.title }.joined(separator: " | ") } ?? "")
             }
         case "view": browser.pane.setView(ViewMode(rawValue: arg) ?? .details)
         case "size": browser.pane.setView(browser.pane.view, size: Double(arg) ?? 96)
+        case "reopen":   // the window closed and shown again, as when it is closed and Sift is clicked in the Dock
+            if let window { window.close(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { window.makeKeyAndOrderFront(nil) } }
+        case "press":   // press=<title>: clicks that button in the alert or sheet that is up
+            func buttons(_ v: NSView?) -> [NSButton] { (v as? NSButton).map { [$0] } ?? [] + (v?.subviews.flatMap(buttons) ?? []) }
+            if let b = NSApp.windows.flatMap({ buttons($0.attachedSheet?.contentView) }).first(where: { $0.title == arg }) { b.performClick(nil) } else { print("no button", arg) }
+        case "deleteforever":   // Delete Immediately, with its question already answered; prints how long the files stayed in the list
+            let gone = browser.pane.picked, began = Date()
+            browser.deleteForever(gone)
+            Task { while browser.pane.shown.contains(where: { gone.contains($0.url) }) { try? await Task.sleep(for: .milliseconds(5)) }
+                   print("left the list after", Int(Date().timeIntervalSince(began) * 1000), "ms") }
         case "pause": browser.jobs.first?.togglePause()
         case "cancel": browser.jobs.first?.cancel()
-        case "job": print("job:", browser.jobs.first.map { "\($0.title) \(Int($0.fraction * 100))% \($0.detail) paused=\($0.paused)" } ?? "none")
+        case "job": print("job:", browser.jobs.first.map { "\($0.title) \(Int($0.fraction * 100))% \($0.detail) | \($0.stats) | paused=\($0.paused)" } ?? "none")
         case "menu":   // menu=Move to Trash picks that menu item
             for m in NSApp.mainMenu?.items ?? [] { if let sub = m.submenu, let i = sub.items.firstIndex(where: { $0.title == arg }) { sub.performActionForItem(at: i) } }
         case "menus": for m in NSApp.mainMenu?.items ?? [] { print(m.title, m.submenu?.items.map { "\($0.title)[\($0.keyEquivalent)]" } ?? []) }

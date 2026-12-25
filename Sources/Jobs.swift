@@ -51,6 +51,7 @@ struct Halted: Error {}   // the user cancelled
 final class Control: @unchecked Sendable {
     private let lock = NSLock()
     private var paused = false, cancelled = false
+    private(set) var waited = 0.0   // seconds spent paused, so they don't count as copying time (worker thread only)
     func set(paused p: Bool? = nil, cancelled c: Bool? = nil) {
         lock.lock(); defer { lock.unlock() }
         if let p { paused = p }
@@ -62,7 +63,7 @@ final class Control: @unchecked Sendable {
             lock.lock(); let (p, c) = (paused, cancelled); lock.unlock()
             if c { throw Halted() }
             if !p { return }
-            usleep(50_000)
+            usleep(50_000); waited += 0.05
         }
     }
 }
@@ -116,15 +117,43 @@ final class CopyProgress {
     var base: Int64 = 0      // finished top-level items
     var inTree: Int64 = 0    // finished files inside the folder being copied
     var current: Int64 = 0   // the file being copied
-    let total: Int64, control: Control, report: @Sendable (Double, String) -> Void
+    let total: Int64, control: Control, report: @Sendable (Double, String, String) -> Void   // fraction, the file, sizes and time left
     private var last = 0.0
-    init(total: Int64, control: Control, report: @escaping @Sendable (Double, String) -> Void) { (self.total, self.control, self.report) = (max(total, 1), control, report) }
+    private let began = CFAbsoluteTimeGetCurrent()
+    init(total: Int64, control: Control, report: @escaping @Sendable (Double, String, String) -> Void) { (self.total, self.control, self.report) = (max(total, 1), control, report) }
     func tick(_ path: String?) {
         let now = CFAbsoluteTimeGetCurrent()
         guard now - last > 0.1 else { return }   // ten updates a second is plenty
         last = now
-        report(min(1, Double(base + inTree + current) / Double(total)), ((path ?? "") as NSString).lastPathComponent)
+        let done = min(base + inTree + current, total)
+        report(Double(done) / Double(total), ((path ?? "") as NSString).lastPathComponent, transferStats(done: done, total: total, elapsed: now - began - control.waited))
     }
+}
+
+/// How long is left, in Finder's words.
+func timeLeft(_ seconds: Double) -> String {
+    let m = Int((seconds / 60).rounded())
+    switch seconds {
+    case ..<52.5: return "About \(max(1, Int((seconds / 5).rounded())) * 5) seconds remaining"
+    case ..<90: return "About a minute remaining"
+    case ..<3570: return "About \(m) minutes remaining"
+    default: return "About \(m / 60) hour\(m < 120 ? "" : "s")" + (m % 60 == 0 ? "" : " \(m % 60) min") + " remaining"
+    }
+}
+
+/// The line under a copy's bar: 1.2 GB of 4.5 GB · About 2 minutes remaining. The time is the average speed so far, carried forward.
+func transferStats(done: Int64, total: Int64, elapsed: Double) -> String {
+    let sizes = "\(done.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
+    guard elapsed >= 2, done > 0, done < total else { return sizes }   // a guess made any earlier jumps about
+    return sizes + " · " + timeLeft(Double(total - done) * elapsed / Double(done))
+}
+
+/// What a job is called while it runs, as Finder words it: Copying 3 items to “Music”. Other jobs keep their plain name.
+func jobTitle(_ name: String, _ steps: [Step]) -> String {
+    let pairs: [(URL, URL)] = steps.compactMap { if case .copy(let a, let b) = $0 { (a, b) } else if case .move(let a, let b) = $0 { (a, b) } else { nil } }
+    guard let verb = ["Copy": "Copying", "Move": "Moving"][name], let first = pairs.first else { return name }
+    let folder = FileManager.default.displayName(atPath: first.1.deletingLastPathComponent().path)
+    return "\(verb) \(pairs.count == 1 ? "“\(first.0.lastPathComponent)”" : "\(pairs.count) items") to “\(folder)”"
 }
 
 private let copyCallback: copyfile_callback_t = { what, stage, state, src, _, context in
@@ -162,7 +191,7 @@ func copyTree(_ from: URL, _ to: URL, _ progress: CopyProgress) throws {
 }
 
 /// Runs the steps in order, off the main thread. Returns the steps that undo whatever was done, also when it stopped half-way.
-func perform(_ steps: [Step], control: Control, report: @escaping @Sendable (Double, String) -> Void) -> (undo: [Step], error: Error?) {
+func perform(_ steps: [Step], control: Control, report: @escaping @Sendable (Double, String, String) -> Void) -> (undo: [Step], error: Error?) {
     let fm = FileManager.default
     // Only real copies take time: a move within one disk is a rename.
     let sizes: [Int64?] = steps.map {

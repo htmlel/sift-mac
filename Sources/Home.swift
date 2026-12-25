@@ -3,9 +3,19 @@ import SwiftUI
 // MARK: - Sidebar, folder tree, Home page and shelf
 
 extension View {
-    /// Calls `action` with the files dropped here.
-    func onFiles(_ action: @escaping @MainActor ([URL]) -> Void) -> some View {
-        onDrop(of: [.fileURL], isTargeted: nil) { providers in
+    /// Calls `action` with the files dropped here, and `spring` when files are held over it for a moment.
+    func onFiles(spring: (@MainActor () -> Void)? = nil, _ action: @escaping @MainActor ([URL]) -> Void) -> some View { modifier(FileDrop(spring: spring, action: action)) }
+    /// Files dropped here are copied into the folder.
+    func acceptsFiles(_ browser: Browser, spring: (@MainActor () -> Void)? = nil, into dir: @escaping () -> URL) -> some View {
+        onFiles(spring: spring) { browser.drop($0, into: dir()) }
+    }
+}
+
+private struct FileDrop: ViewModifier {
+    let spring: (@MainActor () -> Void)?, action: @MainActor ([URL]) -> Void
+    @State private var over = false
+    func body(content: Content) -> some View {
+        content.onDrop(of: [.fileURL], isTargeted: $over) { providers in
             Task { @MainActor in
                 var urls: [URL] = []
                 for p in providers {
@@ -15,9 +25,12 @@ extension View {
             }
             return true
         }
+        .task(id: over) {   // as Finder's spring-loaded folders: resting on it opens it, and the drag goes on from there
+            guard over, let spring else { return }
+            try? await Task.sleep(for: .seconds(0.7))
+            if !Task.isCancelled { spring() }
+        }
     }
-    /// Files dropped here are copied into the folder.
-    func acceptsFiles(_ browser: Browser, into dir: @escaping () -> URL) -> some View { onFiles { browser.drop($0, into: dir()) } }
 }
 
 struct FileIcon: View {
@@ -142,7 +155,7 @@ struct Sidebar: View {
                     }
                 }
                 .tag(tab.id)
-                .acceptsFiles(browser) { tab.pane.dir }
+                .acceptsFiles(browser, spring: { browser.current = tab.id }) { tab.pane.dir }
                 .contextMenu { TabMenu(browser: browser, tab: tab) }
             }
             .onMove { browser.tabs.move(fromOffsets: $0, toOffset: $1) }
@@ -156,6 +169,10 @@ struct Sidebar: View {
             ForEach(prefs.favorites, id: \.self) { path in
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 place(url).contextMenu {   // Finder's menu for a sidebar folder
+                    if path != "/" && drives.contains(where: { $0.path == path }) {   // a disk kept in Favorites is still a disk
+                        Button("Eject “\(url.lastPathComponent)”", systemImage: "eject") { browser.eject(url) }
+                        Divider()
+                    }
                     Button("Open in New Tab", systemImage: "arrow.up.forward.square") { browser.newTab(url) }
                     Button("Show in Enclosing Folder", systemImage: "arrow.up.folder") { browser.pane.go(url.deletingLastPathComponent()); browser.pane.selection = [url] }
                     Divider()
@@ -216,9 +233,7 @@ struct Sidebar: View {
             }
             ForEach(drives.filter { $0.path != "/" && !prefs.favorites.contains($0.path) }, id: \.self) { drive in
                 place(drive).contextMenu {
-                    Button("Eject") {
-                        do { try NSWorkspace.shared.unmountAndEjectDevice(at: drive) } catch { browser.failure = error.localizedDescription }
-                    }
+                    Button("Eject", systemImage: "eject") { browser.eject(drive) }
                 }
             }
             Button { browser.sheet = .connect } label: { Label("Connect to Server…", systemImage: "network") }.buttonStyle(.plain).foregroundStyle(.secondary)

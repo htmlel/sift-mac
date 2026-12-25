@@ -125,7 +125,13 @@ func selftest() {
     precondition(try! list(dir, hidden: true).count == 5, "hidden files listed on request")
     precondition(freeURL("B.txt", in: dir).lastPathComponent == "B 2.txt" && freeURL("z", in: dir).lastPathComponent == "z 2")
     // Jobs: planning never overwrites, and running a job hands back the steps that undo it. (Trash steps aren't run here: they'd litter the real Trash.)
-    let b = dir.appendingPathComponent("B.txt"), quiet = Control(), silent: @Sendable (Double, String) -> Void = { _, _ in }
+    let b = dir.appendingPathComponent("B.txt"), quiet = Control(), silent: @Sendable (Double, String, String) -> Void = { _, _, _ in }
+    precondition(timeLeft(3) == "About 5 seconds remaining" && timeLeft(31) == "About 30 seconds remaining" && timeLeft(70) == "About a minute remaining"
+                 && timeLeft(150) == "About 3 minutes remaining" && timeLeft(3600) == "About 1 hour remaining" && timeLeft(8000) == "About 2 hours 13 min remaining", "time left, in words")
+    precondition(transferStats(done: 1_000_000_000, total: 4_000_000_000, elapsed: 60).hasSuffix(" · About 3 minutes remaining")
+                 && !transferStats(done: 1_000, total: 4_000, elapsed: 1).contains("About") && !transferStats(done: 0, total: 4_000, elapsed: 9).contains("About"), "no time guess too early or from nothing")
+    precondition(jobTitle("Copy", [.trash(b), .copy(b, dir.appendingPathComponent("x/B.txt"))]) == "Copying “B.txt” to “x”"
+                 && jobTitle("Move", [.move(b, dir.appendingPathComponent("1")), .move(b, dir.appendingPathComponent("2"))]) == "Moving 2 items to “\(dir.lastPathComponent)”" && jobTitle("Duplicate", [.copy(b, b)]) == "Duplicate", "what a running job is called")
     func run(_ steps: [Step]) -> [Step] { let r = perform(steps, control: quiet, report: silent); precondition(r.error == nil, "\(r.error!)"); return r.undo }
     precondition(try! plan([b], to: z, move: false, clash: .skip) == [.copy(b, z.appendingPathComponent("B.txt"))], "a free name needs no decision")
     precondition(run(try! plan([b], to: z, move: false, clash: .skip)) == [.trash(z.appendingPathComponent("B.txt"))], "a copy is undone by trashing the copy")

@@ -36,7 +36,7 @@ struct TabStrip: View {
                         .contentShape(Rectangle())
                         .onTapGesture { browser.current = tab.id }
                         .onHover { hovered = $0 ? tab.id : (hovered == tab.id ? nil : hovered) }
-                        .acceptsFiles(browser) { tab.pane.dir }
+                        .acceptsFiles(browser, spring: { browser.current = tab.id }) { tab.pane.dir }
                         .contextMenu { TabMenu(browser: browser, tab: tab) }
                         .accessibilityElement(children: .combine).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
                     }
@@ -126,7 +126,7 @@ struct PlacesDock: View {
                 Button("Show in Finder") { NSWorkspace.shared.open(url) }
             }
             if p.drive, let url = p.url {
-                Button("Eject") { do { try NSWorkspace.shared.unmountAndEjectDevice(at: url) } catch { browser.failure = error.localizedDescription } }
+                Button("Eject") { browser.eject(url) }
             }
         }
         .accessibilityLabel(p.title)

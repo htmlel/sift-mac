@@ -43,8 +43,9 @@ shared code.
 - Copy, cut, paste, duplicate (⇧⌘D), move to Trash, delete immediately.
 - Undo and redo (⌘Z / ⇧⌘Z) for copies, moves, renames, trashing and new
   folders.
-- Copies use APFS clones where possible, show progress, and can be paused
-  or cancelled. Big copies queue up.
+- Copies use APFS clones where possible, show what is going where with the
+  sizes and the time left, and can be paused or cancelled. Big copies queue
+  up.
 - Keep Both / Replace / Skip when names clash, per file.
 - Rename in place (F2), rename many at once (⇧⌘R), New Folder with
   Selection (⌃⌘N).
@@ -64,7 +65,8 @@ shared code.
   Open in Terminal, Add to Dock, Empty Trash (⇧⌘⌫), Eject (⌘E).
 - Finder tags: colour dots next to names, a row of colours in the
   right-click menu, a Tags section in the sidebar.
-- Drag in and out, drop onto folders, spring-loaded folders.
+- Drag in and out, drop onto folders, spring-loaded folders and tabs (hold
+  files over a tab and it opens).
 
 **Search**
 - Instant filter as you type in the current folder.

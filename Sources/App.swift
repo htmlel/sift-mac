@@ -66,7 +66,7 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if browser.showShelf { ShelfStrip(browser: browser) }
-                if !browser.jobs.isEmpty { JobStrip(browser: browser) }
+                if browser.jobs.contains(where: \.visible) { JobStrip(browser: browser) }
             }
         }
     }
@@ -152,17 +152,25 @@ struct JobStrip: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            ForEach(browser.jobs) { job in
-                HStack(spacing: 8) {
-                    Text(job.title).fixedSize()
-                    ProgressView(value: job.fraction).frame(maxWidth: 240)
-                    Text(job.paused ? "Paused" : job.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Spacer()
+            ForEach(browser.jobs.filter(\.visible)) { job in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {   // as Finder's copy window: what goes where, then how far and how long
+                        HStack(spacing: 8) {
+                            Text(job.title).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                            if !job.title.contains(job.detail) { Text(job.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }   // the file inside a folder being copied
+                        }
+                        let stats = Text(job.paused ? "Paused" : job.stats).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { ProgressView(value: job.fraction).frame(minWidth: 120, maxWidth: 240); stats.fixedSize() }
+                            VStack(alignment: .leading, spacing: 3) { ProgressView(value: job.fraction); stats }   // a narrow window: the bar gets a line to itself
+                        }
+                    }
+                    Spacer(minLength: 0)
                     Button { job.togglePause() } label: { Image(systemName: job.paused ? "play.fill" : "pause.fill") }
                         .help(job.paused ? "Resume" : "Pause").accessibilityLabel(job.paused ? "Resume" : "Pause")
                     Button { job.cancel() } label: { Image(systemName: "xmark.circle.fill") }.help("Cancel").accessibilityLabel("Cancel")
                 }
-                .buttonStyle(.borderless).padding(.horizontal, 10).padding(.vertical, 5)
+                .buttonStyle(.borderless).padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 6)   // the buttons stay clear of the window's round corner
             }
         }
         .background(.bar)
@@ -172,7 +180,14 @@ struct JobStrip: View {
 /// The system's own preview of one file, beside the list.
 struct PreviewPane: NSViewRepresentable {
     let url: URL?
-    func makeNSView(context: Context) -> QLPreviewView { QLPreviewView(frame: .zero, style: .normal) }
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: .normal)!
+        // Left on, the preview shuts down for good when its window closes, and the next file given to it aborts the app
+        // (the window closed and reopened, then any file picked). It is closed below instead, when SwiftUI is done with it.
+        view.shouldCloseWithWindow = false
+        return view
+    }
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
     func updateNSView(_ view: QLPreviewView, context: Context) {
         if (view.previewItem as? NSURL) as URL? != url { view.previewItem = url as NSURL? }
     }
@@ -232,7 +247,7 @@ struct PaneView: View {
                     if pane.loading { ProgressView().controlSize(.mini) }
                     Spacer()
                 }
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 3)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 5)   // clear of the window's round corner when no sidebar is beside it
             }
         }
         .frame(minWidth: 260, maxWidth: .infinity)
