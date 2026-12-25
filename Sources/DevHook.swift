@@ -1,9 +1,12 @@
 import SwiftUI
+import AVKit
 import QuickLook
 import Quartz
 import UniformTypeIdentifiers
 
 // MARK: - Dev hook
+
+@MainActor private var heard: AVPlayer?
 
 /// The terminal on this Mac can't see the screen or press keys, so the app can drive itself:
 /// `Sift --script "go=/tmp/x;select=a.txt;focus;key=49, ;print;snap=/tmp/a.png;quit"` runs one step every 0.8 s.
@@ -130,6 +133,8 @@ import UniformTypeIdentifiers
             }
         case "view": browser.pane.setView(ViewMode(rawValue: arg) ?? .details)
         case "size": browser.pane.setView(browser.pane.view, size: Double(arg) ?? 96)
+        case "play": heard = find(SoundPlayer.Player.self, in: window?.contentView)?.player; heard?.isMuted = true; heard?.play()   // the previewed song, without a sound
+        case "sound": print("sound:", heard.map { "rate=\($0.rate) at=\(($0.currentTime().seconds * 10).rounded() / 10) s" } ?? "no player")   // the song last started by play
         case "reopen":   // the window closed and shown again, as when it is closed and Sift is clicked in the Dock
             if let window { window.close(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { window.makeKeyAndOrderFront(nil) } }
         case "press":   // press=<title>: clicks that button in the alert or sheet that is up

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import QuickLook
 import Quartz
 import UniformTypeIdentifiers
@@ -177,8 +178,56 @@ struct JobStrip: View {
     }
 }
 
-/// The system's own preview of one file, beside the list.
-struct PreviewPane: NSViewRepresentable {
+/// The preview of one file, beside the list: the system's own, except for sound.
+struct PreviewPane: View {
+    let url: URL?
+    var body: some View {
+        if let url, playsAsSound(url) { SoundPreview(url: url).id(url) } else { SystemPreview(url: url) }
+    }
+}
+
+/// Sound the Mac can play. MIDI is left to the system's preview: AVPlayer has no instruments for it.
+func playsAsSound(_ url: URL) -> Bool {
+    guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .audio), !type.conforms(to: .midi) else { return false }
+    return AVURLAsset.audiovisualTypes().contains { $0.rawValue == type.identifier }
+}
+
+/// The cover (or the file's icon) with the player under it. The system's preview lays its play bar over the cover.
+struct SoundPreview: View {
+    let url: URL
+    @State private var cover: NSImage?
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: cover ?? NSWorkspace.shared.icon(forFile: url.path)).resizable().aspectRatio(contentMode: .fit)
+                .frame(maxWidth: 512).accessibilityHidden(true)
+            SoundPlayer(url: url).frame(height: 44)
+        }
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { _ = Thumbnails.load(item(url), side: 512) { cover = $0 } }
+    }
+}
+
+struct SoundPlayer: NSViewRepresentable {
+    let url: URL
+    final class Player: AVPlayerView {
+        override func viewDidMoveToWindow() {   // SwiftUI keeps the view when the window closes, and the song would play on
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            if let window { NotificationCenter.default.addObserver(self, selector: #selector(hush), name: NSWindow.willCloseNotification, object: window) }
+        }
+        @objc func hush() { player?.pause() }
+    }
+    func makeNSView(context: Context) -> Player {
+        let view = Player()
+        view.controlsStyle = .inline
+        view.player = AVPlayer(url: url)
+        return view
+    }
+    func updateNSView(_ view: Player, context: Context) {}
+    static func dismantleNSView(_ view: Player, coordinator: ()) { view.hush() }
+}
+
+struct SystemPreview: NSViewRepresentable {
     let url: URL?
     func makeNSView(context: Context) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: .normal)!

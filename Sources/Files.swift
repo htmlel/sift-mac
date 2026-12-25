@@ -241,5 +241,7 @@ func selftest() {
     let marks = gitMarks("?? new.txt\0 M Sources/deep/a.swift\0R  b.txt\0old.txt\0?? dir/\0UU both.txt\0", root: "/r")
     precondition(marks == ["/r/new.txt": "New", "/r/Sources/deep/a.swift": "Modified", "/r/Sources/deep": "Changes inside", "/r/Sources": "Changes inside",
                            "/r/b.txt": "Renamed", "/r/dir": "New", "/r/both.txt": "Conflict"], "git status read: \(marks)")
+    precondition(["a.wav", "a.mp3", "a.m4a"].allSatisfy { playsAsSound(URL(fileURLWithPath: $0)) }, "sound files get the sound preview")
+    precondition(["a.mid", "a.mp4", "a.png", "a"].allSatisfy { !playsAsSound(URL(fileURLWithPath: $0)) }, "everything else keeps the system's preview")
     print("selftest ok")
 }
