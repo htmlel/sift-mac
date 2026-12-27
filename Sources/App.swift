@@ -262,7 +262,18 @@ struct PaneView: View {
             if pane.atHome {
                 HomeView(browser: browser, pane: pane)
             } else if let error = pane.error {
-                ContentUnavailableView("Can't open this folder", systemImage: "lock", description: Text(error))
+                ContentUnavailableView {
+                    Label("Can't open this folder", systemImage: "lock")
+                } description: {
+                    Text(pane.blocked ? "macOS keeps this folder private. Turn on Sift under Full Disk Access, then quit and reopen Sift." : error)
+                } actions: {
+                    if pane.blocked {
+                        Button("Open Full Disk Access Settings") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)   // or the path bar and status line float in mid-window
             } else {
                 Group {
                     switch pane.view {

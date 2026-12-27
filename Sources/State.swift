@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
     private(set) var dir: URL
     private(set) var shown: [Item] = []
     private(set) var error: String?
+    private(set) var blocked = false   // macOS privacy (EPERM) said no, not the folder's own permissions (EACCES): Full Disk Access opens it
     private(set) var loading = false
     private(set) var back: [URL] = []
     private(set) var forward: [URL] = []
@@ -108,7 +109,10 @@ import UniformTypeIdentifiers
                 // Never keep a selected file the user can no longer see: Trash would take it too.
                 if !selection.isEmpty { selection.formIntersection(shown.map(\.url)) }
             } catch is CancellationError {
-            } catch { (all, shown, self.error, loading) = ([], [], error.localizedDescription, false); version += 1 }
+            } catch {
+                blocked = (error as NSError).underlyingErrors.contains { ($0 as? POSIXError)?.code == .EPERM }
+                (all, shown, self.error, loading) = ([], [], error.localizedDescription, false); version += 1
+            }
         }
     }
 
