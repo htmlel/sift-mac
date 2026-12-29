@@ -166,7 +166,7 @@ struct Sidebar: View {
 
     private var favorites: some View {
         Section {
-            ForEach(prefs.favorites, id: \.self) { path in
+            ForEach(connected(prefs.favorites, disks: drives), id: \.self) { path in
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 place(url).contextMenu {   // Finder's menu for a sidebar folder
                     if path != "/" && drives.contains(where: { $0.path == path }) {   // a disk kept in Favorites is still a disk
@@ -186,7 +186,11 @@ struct Sidebar: View {
                     Button("Add to Dock", systemImage: "dock.arrow.down.rectangle") { if let problem = addToDock(url) { browser.failure = problem } }
                 }
             }
-            .onMove { prefs.favorites.move(fromOffsets: $0, toOffset: $1) }
+            .onMove {
+                var shown = connected(prefs.favorites, disks: drives)
+                shown.move(fromOffsets: $0, toOffset: $1)
+                prefs.favorites = reordered(prefs.favorites, shown: shown)
+            }
         } header: {
             Text("Favorites").onFiles { urls in for u in urls where item(u).isDir && !prefs.favorites.contains(u.path) { prefs.favorites.append(u.path) } }
         }
@@ -318,6 +322,7 @@ func recentFiles() async -> [URL] {
 struct HomeView: View {
     let browser: Browser, pane: Pane
     @State private var recent: [URL] = []
+    @State private var drives = Sidebar.mounted()
     private var prefs: Prefs { Prefs.shared }
 
     var body: some View {
@@ -325,7 +330,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 22) {
                 block("Places") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 10) {
-                        ForEach(prefs.favorites.map { URL(fileURLWithPath: $0) }, id: \.self) { url in
+                        ForEach(connected(prefs.favorites, disks: drives).map { URL(fileURLWithPath: $0) }, id: \.self) { url in
                             Button { pane.go(url) } label: {
                                 HStack(spacing: 8) { FileIcon(url: url, size: 28); Text(FileManager.default.displayName(atPath: url.path)).lineLimit(1); Spacer() }
                                     .padding(8).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
@@ -335,7 +340,7 @@ struct HomeView: View {
                     }
                 }
                 block("Drives") {
-                    ForEach(Sidebar.mounted(), id: \.self) { drive in
+                    ForEach(drives, id: \.self) { drive in
                         let v = try? drive.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
                         let total = Double(v?.volumeTotalCapacity ?? 0), free = Double(v?.volumeAvailableCapacityForImportantUsage ?? 0)
                         Button { pane.go(drive) } label: {
@@ -359,6 +364,8 @@ struct HomeView: View {
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { recent = await recentFiles() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in drives = Sidebar.mounted() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in drives = Sidebar.mounted() }
     }
 
     private func block(_ title: String, @ViewBuilder content: () -> some View) -> some View {

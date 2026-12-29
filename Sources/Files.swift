@@ -194,6 +194,9 @@ func selftest() {
         print("\(n) items: listed in \(Int(t1.timeIntervalSince(t0) * 1000)) ms, sorted in \(Int(Date().timeIntervalSince(t1) * 1000)) ms")
     }
     precondition(followed(["/a/b", "/a/b/c", "/a/bc", "/x"], from: "/a/b", to: "/a/z") == ["/a/z", "/a/z/c", "/a/bc", "/x"], "favorites follow a rename")
+    let kept = ["/a", "/Volumes/P", "/Volumes/P/Music", "/Volumes/P2", "/b"], root = URL(fileURLWithPath: "/")
+    precondition(connected(kept, disks: [root]) == ["/a", "/b"] && connected(kept, disks: [root, URL(fileURLWithPath: "/Volumes/P")]) == ["/a", "/Volumes/P", "/Volumes/P/Music", "/b"], "favorites on an absent disk are hidden")
+    precondition(reordered(kept, shown: ["/b", "/a"]) == ["/b", "/Volumes/P", "/Volumes/P/Music", "/Volumes/P2", "/a"], "hidden favorites keep their places")
     let tile = dockTile(URL(fileURLWithPath: "/Users/Shared", isDirectory: true))["tile-data"] as? [String: Any]
     precondition((tile?["file-data"] as? [String: Any])?["_CFURLString"] as? String == "file:///Users/Shared/", "Dock entry has the folder's address")
     precondition(InfoView.changed(0o644, shift: 0, privilege: 0, folder: false) == 0o640 && InfoView.changed(0o755, shift: 3, privilege: 6, folder: true) == 0o775, "permissions changed")

@@ -213,7 +213,7 @@ struct PaletteView: View {
     private var entries: [Entry] {
         let b = browser
         var all = Cmd.all.map { c in Entry(id: c.id, title: c.title, detail: Keys.display(c.shortcut)) { c.go(b) } }
-        for url in Prefs.shared.favorites.map({ URL(fileURLWithPath: $0) }) {
+        for url in connected(Prefs.shared.favorites, disks: Sidebar.mounted()).map({ URL(fileURLWithPath: $0) }) {
             all.append(Entry(id: "go:" + url.path, title: "Go to " + FileManager.default.displayName(atPath: url.path), detail: url.path) { b.pane.go(url) })
         }
         for name in Prefs.shared.workspaces.keys.sorted() { all.append(Entry(id: "ws:" + name, title: "Workspace: " + name, detail: "") { b.loadWorkspace(name) }) }

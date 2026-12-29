@@ -68,7 +68,7 @@ struct PlacesDock: View {
         func place(_ url: URL, _ name: String? = nil) -> DockPlace {
             DockPlace(id: url.path, title: name ?? FileManager.default.displayName(atPath: url.path), glyph: sidebarGlyph(url), url: url)
         }
-        let favorites = prefs.favorites.map { path in var p = place(URL(fileURLWithPath: path)); p.favorite = true; return p }
+        let favorites = connected(prefs.favorites, disks: drives).map { path in var p = place(URL(fileURLWithPath: path)); p.favorite = true; return p }
         var locations: [DockPlace] = []
         if FileManager.default.fileExists(atPath: iCloudDrive.path) { locations.append(place(iCloudDrive, "iCloud Drive")) }
         locations += Sidebar.clouds().map { place($0, Sidebar.cloudName($0)) }

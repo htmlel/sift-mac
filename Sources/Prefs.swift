@@ -70,6 +70,17 @@ func followed(_ paths: [String], from: String, to: String) -> [String] {
     paths.map { $0 == from ? to : $0.hasPrefix(from + "/") ? to + $0.dropFirst(from.count) : $0 }
 }
 
+/// The favorites to show: one on a disk that isn't connected stays saved, but out of sight until the disk is back.
+func connected(_ favorites: [String], disks: [URL]) -> [String] {
+    favorites.filter { path in !path.hasPrefix("/Volumes/") || disks.contains { $0.path != "/" && (path + "/").hasPrefix($0.path + "/") } }
+}
+/// The whole list after the shown favorites were reordered; the hidden ones keep their places.
+func reordered(_ favorites: [String], shown: [String]) -> [String] {
+    let moved = Set(shown)
+    var next = shown.makeIterator()
+    return favorites.map { moved.contains($0) ? next.next() ?? $0 : $0 }
+}
+
 // MARK: - Shortcuts as text: "cmd+shift+n", "f2", "ctrl+tab"
 
 enum Keys {
